@@ -10,9 +10,6 @@ require_once __DIR__ . "/../Queue/InternalJobRunner.php";
 
 final class CallbackHandler
 {
-    // ✅ MTProto receiver (hardcoded for now, later can be config)
-    private const MT_RECEIVER_ID = 8183142533; // MyAppReceiver1
-
     public function __construct(
         private SettingsManager $settings,
         private Logger          $logger,
@@ -430,8 +427,9 @@ final class CallbackHandler
      */
     private function forwardToMtproto(string $jobId, array $job, int $originChatId, int $originMid): void
     {
-        if ((string)$this->settings->get('mtproto.relay_secret', '') === '') {
-            $this->messenger->editMessageText($originChatId, $originMid, '❌ پردازش فایل‌های بزرگ هنوز در تنظیمات MTProto فعال نشده است.');
+        $receiverId = (int)($this->users->getSystemUser('receiver')['id'] ?? 0);
+        if ($receiverId <= 0 || (string)$this->settings->get('mtproto.relay_secret', '') === '') {
+            $this->messenger->editMessageText($originChatId, $originMid, 'برای پردازش فایل حجیم، مدیر باید گیرندهٔ فعال و کلید ارتباط با پردازشگر را تنظیم کند.');
             $this->queue->put($jobId, array_merge($job, ['status' => 'failed']));
             $this->logger->warning('mtproto_not_configured', ['job_id' => $jobId]);
             return;
@@ -452,12 +450,12 @@ final class CallbackHandler
 
         $this->logger->info('mtproto_forward_start', [
             'job_id' => $jobId,
-            'to'     => self::MT_RECEIVER_ID,
+            'to'     => $receiverId,
             'from'   => $originChatId,
             'src_mid'=> $srcMid,
         ]);
 
-        $fw = $this->messenger->forwardMessage(self::MT_RECEIVER_ID, $originChatId, $srcMid);
+        $fw = $this->messenger->forwardMessage($receiverId, $originChatId, $srcMid);
         $fwMid = (int)($fw['result']['message_id'] ?? 0);
 
         if ($fwMid <= 0) {
@@ -468,7 +466,7 @@ final class CallbackHandler
         }
 
         $marker = "JOB:{$jobId}|NAME:{$name}";
-        $this->messenger->sendMessage(self::MT_RECEIVER_ID, $marker, [
+        $this->messenger->sendMessage($receiverId, $marker, [
             'reply_to_message_id' => $fwMid
         ]);
 
@@ -483,7 +481,7 @@ final class CallbackHandler
         $this->queue->put($jobId, array_merge($job, [
             'status'             => 'mt_forwarded',
             'confirm_message_id' => $originMid,
-            'mt_receiver'        => self::MT_RECEIVER_ID,
+            'mt_receiver'        => $receiverId,
             'mt_forwarded_mid'   => $fwMid,
         ]));
 
