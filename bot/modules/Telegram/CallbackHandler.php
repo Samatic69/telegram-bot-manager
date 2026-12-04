@@ -158,7 +158,7 @@ final class CallbackHandler
     private function makeStoredName(string $jobId, string $originalName): string
     {
         $safe = $this->safeFilename($originalName);
-        return $jobId . '_' . $safe;
+        return bin2hex(random_bytes(16)) . '.bin';
     }
 
     /**

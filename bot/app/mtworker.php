@@ -214,7 +214,7 @@ try {
     // download
     $origName = $job['name'] ?? 'file.bin';
     $safeName = preg_replace('~[^a-zA-Z0-9._-]+~', '_', $origName);
-    $storedName = $jobId . '_' . $safeName;
+    $storedName = bin2hex(random_bytes(16)) . '.bin';
 
     $savePath = $dlDir . '/' . $storedName;
     $partPath = $savePath . '.part';

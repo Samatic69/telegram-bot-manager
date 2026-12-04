@@ -27,7 +27,7 @@ function tg(string $token,string $method,array $params): array {
     curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query($params),CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>12]);
     $r=json_decode((string)curl_exec($ch),true);curl_close($ch);
     if(empty($r['ok'])) throw new RuntimeException($method==='getMe'?'توکن یا اتصال هاست به تلگرام را بررسی کنید.':'ثبت وب‌هوک انجام نشد. نشانی HTTPS را بررسی و دوباره تلاش کنید.');
-    return $r['result'] instanceof stdClass ? (array)$r['result'] : (array)$r['result'];
+    return (array)$r['result'];
 }
 if($_SERVER['REQUEST_METHOD']==='POST'){
  try{

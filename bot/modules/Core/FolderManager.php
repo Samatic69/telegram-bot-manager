@@ -6,7 +6,7 @@ final class FolderManager
 {
     private string $projectRoot;
 
-    public function __construct(private string $projectRootInput, private Logger $logger)
+    public function __construct(private string $projectRootInput, private Logger $logger, private string $configuredTmpUrl = '')
     {
         $this->projectRoot = rtrim($projectRootInput, '/');
     }
@@ -58,6 +58,6 @@ final class FolderManager
 
     public function tmpUrl(): string
     {
-        return rtrim($this->webBase(), '/') . '/tmp';
+        return $this->configuredTmpUrl !== '' ? rtrim($this->configuredTmpUrl, '/') : rtrim($this->webBase(), '/') . '/tmp';
     }
 }

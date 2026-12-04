@@ -1,5 +1,6 @@
-Options -Indexes
+Options -Indexes -ExecCGI
+Require all denied
+<FilesMatch "^[a-f0-9]{32}\.bin$">
 Require all granted
-<FilesMatch "\.(php[0-9]?|phtml|phar|cgi|pl|sh)$">
-    Require all denied
+ForceType application/octet-stream
 </FilesMatch>

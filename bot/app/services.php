@@ -18,7 +18,7 @@ require_once dirname(__DIR__) . '/modules/Telegram/FileHandler.php';
 function services(SettingsManager $settings): array {
     $telegramToken = (string)$settings->get('telegram.API_KEY');
     $logger   = new Logger($settings);
-    $folders  = new FolderManager(dirname(__DIR__), $logger);
+    $folders  = new FolderManager(dirname(__DIR__), $logger, (string)$settings->get('tmp.web_base', ''));
     $tmp      = new TmpManager($folders, $logger);
     $queue    = new PendingQueue($tmp->path('queue', 'pending_jobs.json'), $logger);
     $mess     = new SafeMessenger(new MessageHandler($telegramToken, $logger), $logger);
