@@ -16,9 +16,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $archive = tempnam(sys_get_temp_dir(), 'bot-release-');
         $api = static function(string $url, ?string $file = null) use ($token): string {
             $ch = curl_init($url);
-            curl_setopt_array($ch, [CURLOPT_FOLLOWLOCATION=>true, CURLOPT_MAXREDIRS=>3, CURLOPT_RETURNTRANSFER=>$file===null, CURLOPT_HTTPHEADER=>['Accept: application/vnd.github+json','X-GitHub-Api-Version: 2022-11-28','Authorization: Bearer '.$token,'User-Agent: Telegram-Bot-Manager-Installer'], CURLOPT_CONNECTTIMEOUT=>15, CURLOPT_TIMEOUT=>120]);
-            if ($file!==null) { $out=fopen($file,'wb'); if(!$out) throw new RuntimeException('ساخت فایل موقت ناموفق بود.'); curl_setopt($ch,CURLOPT_FILE,$out); }
-            $result=curl_exec($ch); $status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE); curl_close($ch); if(isset($out)) fclose($out);
+            $headers=['Accept: '.($file===null?'application/vnd.github+json':'application/octet-stream'),'X-GitHub-Api-Version: 2022-11-28','Authorization: Bearer '.$token,'User-Agent: Telegram-Bot-Manager-Installer'];
+            $location='';
+            curl_setopt_array($ch, [CURLOPT_FOLLOWLOCATION=>$file===null, CURLOPT_MAXREDIRS=>3, CURLOPT_RETURNTRANSFER=>true, CURLOPT_HTTPHEADER=>$headers, CURLOPT_CONNECTTIMEOUT=>15, CURLOPT_TIMEOUT=>30, CURLOPT_HEADERFUNCTION=>static function($ch,string $line)use(&$location):int{if(stripos($line,'Location:')===0)$location=trim(substr($line,9));return strlen($line);}]);
+            $result=curl_exec($ch); $status=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE); curl_close($ch);
+            if($file!==null && $status===302 && filter_var($location,FILTER_VALIDATE_URL) && parse_url($location,PHP_URL_SCHEME)==='https' && in_array(parse_url($location,PHP_URL_HOST),['release-assets.githubusercontent.com','objects.githubusercontent.com'],true)) {
+                $out=fopen($file,'wb');if(!$out)throw new RuntimeException('ساخت فایل موقت ناموفق بود.');$download=curl_init($location);curl_setopt_array($download,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_FILE=>$out,CURLOPT_CONNECTTIMEOUT=>15,CURLOPT_TIMEOUT=>120]);$result=curl_exec($download);$status=(int)curl_getinfo($download,CURLINFO_RESPONSE_CODE);curl_close($download);fclose($out);
+            }
             if($result===false || $status<200 || $status>=300) { if($file!==null) @unlink($file); throw new RuntimeException($status===401 || $status===404 ? 'توکن به مخزن خصوصی دسترسی ندارد یا منقضی شده است.' : 'دریافت نسخه از گیت‌هاب ناموفق بود.'); }
             return is_string($result)?$result:'';
         };
