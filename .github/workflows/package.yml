@@ -21,7 +21,7 @@ jobs:
       - working-directory: bot
         run: |
           php -r 'require "vendor/autoload.php"; $bot = new SergiX44\Nutgram\Nutgram("12345:local"); $bot->setRunningMode(SergiX44\Nutgram\RunningMode\Webhook::class); $bot->onCallbackQuery(static function () {}); $bot->onMessage(static function () {});'
-          php -r 'require "app/run.php"; $q=new WorkQueue(); $q->add(1, ["data"=>"noop"]); $q->add(1, ["data"=>"noop"]); if ((int)$q->counts()["waiting"] !== 1 || !processNext() || processNext()) exit(1);'
+          php ../tests/queue.php
           rm -rf tmp/queue tmp/logs tmp/cache
       - run: zip -qr telegram-bot-manager-nutgram.zip bot -x '*/.git/*'
       - uses: actions/upload-artifact@v4

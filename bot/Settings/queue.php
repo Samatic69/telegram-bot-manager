@@ -9,18 +9,24 @@ session_write_close();
 header('Cache-Control: no-store');
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     if (!hash_equals($token,(string)($_POST['token']??''))) {http_response_code(403);exit;}
+    if (isset($_POST['retry'])) { (new WorkQueue())->retry((string)$_POST['retry']); header('Location: queue.php',true,303); exit; }
     header('Content-Type: application/json');
     try { echo json_encode(['processed'=>processNext()]); }
     catch (Throwable $e) {http_response_code(500);echo '{}';}
     exit;
 }
-$counts=(new WorkQueue())->counts();
+$queue=new WorkQueue();
+$counts=$queue->counts();
+$states=['waiting'=>'در انتظار','running'=>'در حال پردازش یا منتظر ادامه','failed'=>'ناموفق','unavailable'=>'درخواست قدیمی غیرقابل بازیابی','forwarded'=>'ارجاع به پردازشگر حجیم','delivered'=>'تحویل شد'];
 $last=(int)@file_get_contents(dirname(__DIR__).'/tmp/cron-last');
 ?>
 <!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>صف پردازش</title>
-<h1>صف پردازش</h1><p>در انتظار: <?= (int)($counts['waiting']??0) ?> | قطع‌شده: <?= (int)($counts['interrupted']??0) ?></p>
+<h1>صف پردازش</h1><p>در انتظار: <?= (int)($counts['waiting']??0) ?> | ناموفق: <?= (int)($counts['failed']??0) ?></p>
 <p>آخرین اجرای زمان‌بند: <?= $last ? date('Y-m-d H:i',$last) : 'هنوز ثبت نشده' ?></p>
-<p>در صورت قطع پردازش، وضعیت فایل را در تلگرام بررسی کنید و در صورت نیاز فایل را دوباره بفرستید.</p>
+<p>با «ادامهٔ پردازش» صف را اجرا کنید. پس از قطع ارتباط، می‌توانید دوباره همین دکمه را بزنید.</p>
+<table><tr><th>فایل</th><th>وضعیت</th><th>توضیح</th></tr>
+<?php foreach($queue->recent() as $row): ?><tr><td><?=htmlspecialchars($row['label'])?></td><td><?=htmlspecialchars($states[$row['state']]??$row['state'])?></td><td><?=htmlspecialchars($row['error'])?>
+<?php if($row['state']==='failed'): ?><form method="post"><input type="hidden" name="token" value="<?=htmlspecialchars($token)?>"><button name="retry" value="<?=htmlspecialchars($row['id'])?>">بازگرداندن به صف</button></form><?php endif;?></td></tr><?php endforeach;?></table>
 <button id="go">ادامهٔ پردازش</button> <a href="Dashboard.php">داشبورد</a><p role="status" id="status"></p>
 <script>
 document.querySelector('#go').onclick=async function(){

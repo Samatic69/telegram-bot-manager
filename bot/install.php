@@ -44,15 +44,15 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $config['log']['size_file_pr']=$config['log']['size_file_tl'];
     writeSetting($root.'/Settings/UserManager.php',['users'=>[['id'=>$id,'username'=>$user,'role'=>'owner','status'=>'active']]]);
     writeSetting($configPath,$config);
+    writeSetting($root.'/tmp/setup-pending.php',['owner'=>$id,'nonce'=>bin2hex(random_bytes(24))]);
     tg($token,'setWebhook',['url'=>$url.'/bot.php','secret_token'=>$config['telegram']['webhook_secret'],'allowed_updates'=>'["message","callback_query"]']);
-    if(file_put_contents($root.'/tmp/installed.lock','installed')===false)throw new RuntimeException('قفل نصب ذخیره نشد.');
-    unlink($setup);header('Location: Settings/login.php');exit;
+    header('Location: Settings/login.php');exit;
  }catch(Throwable $e){$error=$e instanceof RuntimeException && get_class($e)===RuntimeException?$e->getMessage():'راه‌اندازی انجام نشد. تنظیمات و دسترسی پوشه‌ها را بررسی کنید.';}
 }
 ?>
 <!doctype html><html dir="rtl" lang="fa"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>نصب ربات</title>
 <style>body{max-width:38rem;margin:2rem auto;padding:1rem;font:1rem/1.8 Tahoma,sans-serif}input,button{display:block;padding:.65rem;box-sizing:border-box;width:100%}label{display:block;margin:1rem 0}</style>
 <h1>راه‌اندازی ربات</h1><?php foreach($checks as $k=>$ok) echo '<div>'.($ok?'✓ ':'✗ ').htmlspecialchars($k).'</div>';?>
-<p role="alert"><?=htmlspecialchars($error)?></p><p>در فایل‌منیجر، فایل tmp/setup-key.php را باز کنید و مقدار بین دو علامت نقل‌قول را کپی کنید. ابتدا در تلگرام به ربات خودتان /start بفرستید تا رمز ورود برایتان قابل ارسال باشد.</p>
+<p role="alert"><?=htmlspecialchars($error)?></p><p>در فایل‌منیجر، فایل tmp/setup-key.php را باز کنید و مقدار بین دو علامت نقل‌قول را کپی کنید. پس از ثبت وب‌هوک، در گفت‌وگوی خصوصی با ربات /start بفرستید و سپس رمز ورود را درخواست کنید.</p>
 <form method="post"><label>کلید نصب<input required name="key" type="password"></label><label>توکن BotFather<input required name="token" type="password"></label>
 <label>نام کاربری تلگرام مدیر<input required name="user"></label><label>شناسه عددی تلگرام مدیر<input required name="id" inputmode="numeric"></label><label>نشانی کامل پوشه ربات، مانند https://example.com/bot<input dir="ltr" type="url" required name="url"></label><button>اتصال به تلگرام و تکمیل نصب</button></form></html>

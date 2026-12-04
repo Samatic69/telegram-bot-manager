@@ -255,6 +255,7 @@ final class CallbackHandler
         unset($job['url']);
         $job = array_merge($job, [
             'status' => 'done',
+            'ts' => date('Y-m-d H:i:s'),
             'stored_name' => $storedName,
             'public_url' => $url,
             'size' => $bytes,
@@ -268,10 +269,93 @@ final class CallbackHandler
             null,
             $url
         );
-        $this->messenger->editMessageText($chatId, $mid, $text, [
+        $response=$this->messenger->editMessageText($chatId, $mid, $text, [
             'reply_markup' => MessageTheme::deleteKeyboard($jobId),
             'disable_web_page_preview' => true,
         ]);
+        $this->requireDelivery($response);
+    }
+
+    /** Snapshot owner-checked input while the confirmation is still valid. */
+    public function approvedItems(array $cb): array
+    {
+        $actor=(int)($cb['from']['id']??0);
+        $chat=(int)($cb['message']['chat']['id']??0);
+        $mid=(int)($cb['message']['message_id']??0);
+        if ($actor<=0 || $chat!==$actor || !$mid || !$this->users->isAllowed($actor)) throw new DomainException('دسترسی این درخواست معتبر نیست.');
+        [$command,$id]=array_pad(explode(':',(string)($cb['data']??''),2),2,'');
+        if (!preg_match('/^[A-Za-z0-9_-]{1,80}$/D',$id)) throw new DomainException('شناسه درخواست معتبر نیست.');
+        if ($command==='accept') {
+            $job=$this->queue->get($id);
+            if (!$job || (int)$job['user']!==$actor) throw new DomainException('درخواست موجود نیست یا منقضی شده است.');
+            return [$id=>array_merge($job,['user'=>$actor,'confirm_message_id'=>$mid])];
+        }
+        if ($command!=='accept_group') throw new DomainException('نوع درخواست معتبر نیست.');
+        $data=(new JsonFileStorage($this->logger))->load($this->groupPath($id));
+        if ((int)($data['user']??0)!==$actor || empty($data['files'])) throw new DomainException('فهرست آلبوم در دسترس نیست.');
+        $items=[];
+        foreach ($data['files'] as $i=>$file) {
+            $key=substr(hash('sha256',$id.'|'.$i.'|'.$actor),0,32);
+            $items[$key]=array_merge($file,['user'=>$actor,'confirm_message_id'=>0,'group'=>$id,'src_chat_id'=>$chat,'src_message_id'=>(int)($file['src_message_id']??$data['source_mid']??0)]);
+        }
+        return $items;
+    }
+
+    public function deliverItem(string $id,array $job,callable $checkpoint): string
+    {
+        $chat=(int)$job['user'];
+        if (!$this->users->isAllowed($chat)) throw new DomainException('دسترسی صاحب فایل غیرفعال است.');
+        $mid=(int)$job['confirm_message_id'];
+        if (!$mid) {
+            $res=$this->messenger->sendMessage($chat,'در حال آماده‌سازی: '.MessageTheme::esc((string)($job['name']??'فایل')));
+            $mid=(int)($res['result']['message_id']??0);
+            if (!$mid) throw new DomainException('ارسال پیام آلبوم به تلگرام ناموفق بود.');
+            $job['confirm_message_id']=$mid;
+            $checkpoint($job);
+        }
+        $tl=(int)$this->settings->get('log.size_file_tl',20)*1048576;
+        $max=(int)$this->settings->get('log.size_file_pr',20)*1048576;
+        if ((int)($job['size']??0)>$max) throw new DomainException('حجم فایل از سقف این نصب بیشتر است.');
+        $url=$job['url']??'';
+        if ($url!=='' && $this->isNonDownloadableLink($url)) {
+            $response=$this->messenger->editMessageText($chat,$mid,MessageTheme::linkReady($url),['reply_markup'=>MessageTheme::openUrlKeyboard($url)]);
+            $this->requireDelivery($response);
+            return 'delivered';
+        }
+        if (!$url && (int)($job['size']??0)>$tl) {
+            $prior=$this->queue->get($id);
+            if (!in_array($prior['status']??'',['mt_forwarded','mt_locating_media','mtworker_triggered','done'],true)) $this->forwardToMtproto($id,$job,$chat,$mid);
+            $state=$this->queue->get($id)['status']??'';
+            if (!in_array($state,['mt_forwarded','mt_locating_media','mtworker_triggered','done'],true)) throw new DomainException('ارسال فایل به پردازشگر حجیم ناموفق بود.');
+            (new InternalJobRunner($this->settings,$this->logger,$this->tmp,$this->queue,$this->messenger))->tick();
+            return 'forwarded';
+        }
+        if (empty($job['stored_name'])) {
+            $job['stored_name']=bin2hex(random_bytes(16)).'.bin';
+            $checkpoint($job);
+        }
+        $name=$job['stored_name'];
+        $path=$this->tmp->path('downloads',$name);
+        if (!is_file($path)) {
+            $part=$path.'.part';
+            $downloader=new FileDownloader($this->logger,(string)$this->settings->get('telegram.API_KEY',''));
+            if ($url) {
+                if (!$this->isValidHttpUrl($url) || RemoteUrlGuard::curlResolve($url)===null) throw new DomainException('نشانی دانلود قابل دریافت امن نیست.');
+                $ok=$downloader->downloadUrl($url,$part,$max);
+            } else {
+                $ok=$downloader->downloadTo((string)$job['file_id'],$part,$max);
+            }
+            if (!$ok || !rename($part,$path)) throw new DomainException('دریافت یا ذخیره فایل ناموفق بود. اتصال و فضای هاست را بررسی کنید.');
+        }
+        $this->completeDownload($id,$job,$chat,$mid,$name,(int)filesize($path));
+        return 'delivered';
+    }
+
+    private function requireDelivery(array $response): void
+    {
+        if (empty($response['ok']) && !str_contains((string)($response['description']??''),'message is not modified')) {
+            throw new DomainException('تلگرام تحویل لینک را تأیید نکرد. دوباره تلاش کنید.');
+        }
     }
 
     private function handleGroupAccept(string $callbackId, int $chatId, int $mid, string $groupId, int $actorId): void

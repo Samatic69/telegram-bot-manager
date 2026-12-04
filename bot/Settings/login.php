@@ -189,6 +189,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header("Location: ?t=" . time()); exit;
     }
 
+    $setupPending=null;
+    if (is_file($rootDir.'/tmp/setup-key.php') || is_file($rootDir.'/tmp/setup-pending.php')) {
+        $setupLock=fopen($rootDir.'/tmp/setup.lock','c');
+        if (!$setupLock || !flock($setupLock,LOCK_EX)) exit('دسترسی به قفل نصب ممکن نیست.');
+        if (!is_file($rootDir.'/tmp/installed.lock')) {
+            $setupPending=is_file($rootDir.'/tmp/setup-pending.php') ? require $rootDir.'/tmp/setup-pending.php' : [];
+            if (empty($setupPending['nonce']) || !hash_equals($setupPending['nonce'],(string)@file_get_contents($rootDir.'/tmp/setup-seen'))) exit('پس از ثبت وب‌هوک، با حساب مدیر در گفت‌وگوی خصوصی ربات /start بفرستید. سپس به صفحه ورود برگردید.');
+        }
+    }
     $step = (string)($_POST['step'] ?? '');
 
     // مرحله درخواست OTP
@@ -230,7 +239,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         try {
             $otp = $security->generateOtp($OTP_LENGTH);
-            $security->storeOtp('login_' . strtolower($username), $otp);
+            $otpKey='login_'.strtolower($username).'_'.$chatId.'_'.($setupPending['nonce']??'active');
+            $security->storeOtp($otpKey, $otp);
         } catch (Throwable $e) {
             $logger->error("OTP create/store failed", ['msg' => $e->getMessage()]);
             $_SESSION['flash_error'] = "❌ خطا در ساخت OTP.";
@@ -264,7 +274,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header("Location: ?t=" . time()); exit;
         }
 
-        if ($security->verifyOtp('login_' . strtolower($pending), $otp)) {
+        $loggedInUser = findUserByUsername(normalizeDb(loadUserManagerSafe($userDbFile))['users'], $pending);
+        if (!$loggedInUser || $loggedInUser['status']!=='active' || !in_array($loggedInUser['role'],['owner','admin'],true)) exit('دسترسی مدیر فعال نیست.');
+        $id=(int)$loggedInUser['id'];
+        $otpKey='login_'.strtolower($pending).'_'.$id.'_'.($setupPending['nonce']??'active');
+        if ($security->verifyOtp($otpKey, $otp)) {
+            if ($setupPending!==null) {
+                if ($setupPending['owner']!==$id || file_put_contents($rootDir.'/tmp/installed.lock','installed',LOCK_EX)===false) exit('ثبت نهایی نصب انجام نشد.');
+                foreach (['setup-key.php','setup-seen','setup-pending.php'] as $name) unlink($rootDir.'/tmp/'.$name);
+            }
             session_regenerate_id(true);
             $_SESSION['is_authenticated'] = true;
             $_SESSION['auth_user'] = $pending;
@@ -311,6 +329,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </head>
 <body>
   <div class="card">
+    <?php if(is_file($rootDir.'/tmp/setup-pending.php')): ?><p>برای تکمیل نصب، همین حالا در گفت‌وگوی خصوصی ربات /start بفرستید و سپس رمز ورود را درخواست کنید.</p><?php endif; ?>
     <h1>ورود امن</h1>
     <p class="sub">OTP از طریق تلگرام ارسال می‌شود.</p>
 

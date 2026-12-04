@@ -28,15 +28,37 @@ try {
     require_once __DIR__.'/vendor/autoload.php';
     [$files, $callbacks, $users] = services($settings);
     $input = json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
+    $pendingPath=__DIR__.'/tmp/setup-pending.php';
+    if (is_file($pendingPath) && !is_file(__DIR__.'/tmp/installed.lock')) {
+        $pending=require $pendingPath;
+        $msg=$input['message']??[];
+        if (($msg['chat']['type']??'')==='private' && (int)($msg['from']['id']??0)===$pending['owner'] && trim($msg['text']??'')==='/start') {
+            if (file_put_contents(__DIR__.'/tmp/setup-seen',$pending['nonce'],LOCK_EX)===false) throw new RuntimeException('ثبت پیام تأیید ناموفق بود.');
+        }
+        echo json_encode(['ok'=>true]);exit;
+    }
     $bot = new \SergiX44\Nutgram\Nutgram($telegramToken);
     $bot->setRunningMode(\SergiX44\Nutgram\RunningMode\Webhook::class);
     $bot->onMessage(static function () use ($files, $input) { $files->run($input); });
     $bot->onCallbackQuery(static function () use ($callbacks, $input, $users, $bot) {
         $cb = $input['callback_query'];
         $uid = (int)($cb['from']['id'] ?? 0);
-        if ($users->isAllowed($uid) && preg_match('/^accept(?:_group)?:/', $cb['data'] ?? '')) {
-            (new WorkQueue())->add((int)$input['update_id'], $cb);
-            $bot->answerCallbackQuery(callback_query_id: $cb['id'], text: 'در صف پردازش ثبت شد');
+        if ($users->isAllowed($uid) && preg_match('/^(accept|cancel)(?:_group)?:/', $cb['data'] ?? '')) {
+            $queue=new WorkQueue();
+            $lock=fopen(__DIR__.'/tmp/queue/approval.lock','c');
+            if (!$lock || !flock($lock,LOCK_EX)) throw new RuntimeException('قفل تأیید قابل دسترسی نیست.');
+            try {
+                if (str_starts_with($cb['data'],'cancel')) {
+                    $approval=$cb;
+                    $approval['data']=preg_replace('/^cancel/','accept',$cb['data']);
+                    if ($queue->hasAny(array_keys($callbacks->approvedItems($approval)))) throw new DomainException('این درخواست قبلاً وارد صف شده است.');
+                    $callbacks->handle($cb);
+                    return;
+                }
+                $queue->addItems($callbacks->approvedItems($cb));
+                $notice='در صف پردازش ثبت شد';
+            } catch (DomainException $e) { $notice=$e->getMessage(); } finally { fclose($lock); }
+            $bot->answerCallbackQuery(callback_query_id: $cb['id'], text: $notice);
             return;
         }
         $callbacks->handle($cb);
