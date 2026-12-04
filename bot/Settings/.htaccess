@@ -1,0 +1,7 @@
+Options -Indexes
+<FilesMatch "^(config|UserManager)\.php$">
+    Require all denied
+</FilesMatch>
+<FilesMatch "\.(log|cache|bak|tmp)$">
+    Require all denied
+</FilesMatch>
