@@ -135,7 +135,7 @@ function findUserByUsername(array $users, string $username): ?array {
     return null;
 }
 
-function tg_send_message(string $apiKey, int $chatId, string $text): bool {
+function tg_send_message(string $apiKey, int $chatId, string $text): array {
     $url = "https://api.telegram.org/bot{$apiKey}/sendMessage";
     $payload = [
         'chat_id' => $chatId,
@@ -152,12 +152,22 @@ function tg_send_message(string $apiKey, int $chatId, string $text): bool {
         CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
     ]);
     $resp = curl_exec($ch);
-    if ($resp === false) { curl_close($ch); return false; }
+    if ($resp === false) {
+        $error = curl_error($ch);
+        curl_close($ch);
+        return ['ok' => false, 'kind' => 'network', 'description' => $error];
+    }
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
-    if ($code !== 200) return false;
     $j = json_decode($resp, true);
-    return is_array($j) && !empty($j['ok']);
+    if (!is_array($j)) return ['ok' => false, 'kind' => 'response', 'description' => 'پاسخ تلگرام قابل خواندن نبود.', 'http_code' => $code];
+    return [
+        'ok' => ($code === 200 && !empty($j['ok'])),
+        'kind' => 'telegram',
+        'description' => (string)($j['description'] ?? ''),
+        'error_code' => (int)($j['error_code'] ?? 0),
+        'parameters' => is_array($j['parameters'] ?? null) ? $j['parameters'] : [],
+    ];
 }
 
 /* ---------- CSRF ---------- */
@@ -195,7 +205,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$setupLock || !flock($setupLock,LOCK_EX)) exit('دسترسی به قفل نصب ممکن نیست.');
         if (!is_file($rootDir.'/tmp/installed.lock')) {
             $setupPending=is_file($rootDir.'/tmp/setup-pending.php') ? require $rootDir.'/tmp/setup-pending.php' : [];
-            if (empty($setupPending['nonce']) || !hash_equals($setupPending['nonce'],(string)@file_get_contents($rootDir.'/tmp/setup-seen'))) exit('پس از ثبت وب‌هوک، با حساب مدیر در گفت‌وگوی خصوصی ربات /start بفرستید. سپس به صفحه ورود برگردید.');
+            if (empty($setupPending['nonce']) || (int)($setupPending['owner'] ?? 0) <= 0) exit('اطلاعات نصب اولیه ناقص است. از صفحهٔ نصب، اتصال تلگرام را دوباره بررسی کنید.');
         }
     }
     $step = (string)($_POST['step'] ?? '');
@@ -248,8 +258,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $text = "🔐 ورود امن\n\nکُد ورود شما:\n👉 <code>{$otp}</code>\n\n⏱ اعتبار: {$OTP_TTL} ثانیه\n⚠️ این کد را به هیچ‌کس ندهید.";
-        if (!tg_send_message($telegramKey, $chatId, $text)) {
-            $_SESSION['flash_error'] = "❌ ارسال OTP در تلگرام ناموفق بود.";
+        $sendResult = tg_send_message($telegramKey, $chatId, $text);
+        if (empty($sendResult['ok'])) {
+            $description = strtolower((string)($sendResult['description'] ?? ''));
+            if (($sendResult['error_code'] ?? 0) === 401) {
+                $sendMessage = 'توکن ربات توسط تلگرام پذیرفته نشد. توکن را در تنظیمات بررسی کنید.';
+            } elseif (str_contains($description, 'chat not found')) {
+                $sendMessage = 'ربات را در تلگرام باز کنید و در گفت‌وگوی خصوصی /start بفرستید؛ سپس ارسال کد را دوباره بزنید. این مرحله به دریافت وب‌هوک وابسته نیست. اگر باز هم خطا ماند، شناسهٔ عددی مدیر را در تنظیمات نصب بررسی کنید.';
+            } elseif (str_contains($description, 'bot was blocked') || str_contains($description, 'user is deactivated')) {
+                $sendMessage = 'ارسال کد ممکن نیست؛ ربات را از حالت مسدود خارج کنید و دوباره تلاش کنید.';
+            } elseif (($sendResult['error_code'] ?? 0) === 429) {
+                $retryAfter = max(1, (int)($sendResult['parameters']['retry_after'] ?? 10));
+                $sendMessage = "تلگرام موقتاً درخواست‌ها را محدود کرده است؛ {$retryAfter} ثانیه بعد دوباره تلاش کنید.";
+            } elseif (($sendResult['kind'] ?? '') === 'network') {
+                $sendMessage = 'هاست نتوانست به تلگرام وصل شود. اتصال خروجی HTTPS و cURL هاست را بررسی کنید.';
+                $logger->error('OTP delivery network failure', ['error' => $sendResult['description'] ?? '']);
+            } else {
+                $sendMessage = 'تلگرام کد را نپذیرفت. وضعیت ربات و شناسهٔ عددی مدیر را بررسی کنید.';
+                $logger->error('OTP delivery rejected', ['error_code' => $sendResult['error_code'] ?? 0, 'description' => $sendResult['description'] ?? '']);
+            }
+            $_SESSION['flash_error'] = '❌ ' . $sendMessage;
             header("Location: ?t=" . time()); exit;
         }
 
@@ -329,7 +357,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </head>
 <body>
   <div class="card">
-    <?php if(is_file($rootDir.'/tmp/setup-pending.php')): ?><p>برای تکمیل نصب، همین حالا در گفت‌وگوی خصوصی ربات /start بفرستید و سپس رمز ورود را درخواست کنید.</p><?php endif; ?>
+    <?php if(is_file($rootDir.'/tmp/setup-pending.php') && !is_file($rootDir.'/tmp/installed.lock')): ?><p>برای دریافت کد، ربات باید قبلاً در گفت‌وگوی خصوصی با شما شروع شده باشد. اگر تلگرام پیام را نپذیرفت، /start بفرستید و دوباره تلاش کنید. ثبت وب‌هوک شرط ورود نیست و پس از ورود از بخش «مدیریت وب‌هوک» قابل بررسی و اصلاح است.</p><?php endif; ?>
     <h1>ورود امن</h1>
     <p class="sub">OTP از طریق تلگرام ارسال می‌شود.</p>
 

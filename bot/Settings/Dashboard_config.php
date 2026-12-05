@@ -33,7 +33,7 @@ $buttons = array (
   4 => 
   array (
     'label' => 'مدیریت وب هوک',
-    'link' => 'wch.php',
+    'link' => 'Webhook.php',
     'order' => 6,
     'emoji' => '🔍',
   ),

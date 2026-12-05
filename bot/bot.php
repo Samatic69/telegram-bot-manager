@@ -30,11 +30,8 @@ try {
     $input = json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
     $pendingPath=__DIR__.'/tmp/setup-pending.php';
     if (is_file($pendingPath) && !is_file(__DIR__.'/tmp/installed.lock')) {
-        $pending=require $pendingPath;
-        $msg=$input['message']??[];
-        if (($msg['chat']['type']??'')==='private' && (int)($msg['from']['id']??0)===$pending['owner'] && trim($msg['text']??'')==='/start') {
-            if (file_put_contents(__DIR__.'/tmp/setup-seen',$pending['nonce'],LOCK_EX)===false) throw new RuntimeException('ثبت پیام تأیید ناموفق بود.');
-        }
+        // During setup, acknowledge updates without running bot actions.
+        // The owner proves access by receiving and entering the OTP in the panel.
         echo json_encode(['ok'=>true]);exit;
     }
     $bot = new \SergiX44\Nutgram\Nutgram($telegramToken);
