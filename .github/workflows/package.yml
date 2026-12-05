@@ -15,7 +15,7 @@ jobs:
           php-version: '8.3'
           extensions: curl, mbstring, pdo_sqlite, fileinfo, zip
           tools: composer:v2
-      - run: find bot -name '*.php' -print0 | xargs -0 -n1 php -l && php -l hosting-installer.php
+      - run: find bot -name '*.php' -print0 | xargs -0 -n1 php -l && php -l hosting-installer.php && php -l installer-v1.0.1.php
       - working-directory: bot
         run: composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader && composer check-platform-reqs
       - working-directory: bot
@@ -27,11 +27,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: hosting-release
-          path: telegram-bot-manager-nutgram.zip
+          path: |
+            telegram-bot-manager-nutgram.zip
+            installer-v1.0.1.php
       - name: Publish hosting release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: hosting-${{ github.sha }}
           name: Telegram Bot Manager v1.0.1 — Shared Hosting
           make_latest: true
-          files: telegram-bot-manager-nutgram.zip
+          files: |
+            telegram-bot-manager-nutgram.zip
+            installer-v1.0.1.php
