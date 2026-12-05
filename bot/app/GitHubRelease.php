@@ -6,13 +6,6 @@ final class GitHubRelease
     private const API = 'https://api.github.com';
     private const REPOSITORY = 'Samatic69/telegram-bot-manager';
 
-    public function __construct(private string $token)
-    {
-        if (!preg_match('/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/', $token)) {
-            throw new RuntimeException('توکن خواندنی گیت‌هاب معتبر نیست.');
-        }
-    }
-
     private function request(string $url, ?string $destination = null): string
     {
         $handle = curl_init($url);
@@ -21,7 +14,7 @@ final class GitHubRelease
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_MAXREDIRS => 3,
             CURLOPT_RETURNTRANSFER => $destination === null,
-            CURLOPT_HTTPHEADER => array_merge($headers, ['Authorization: Bearer '.$this->token, 'User-Agent: Telegram-Bot-Manager-Updater']),
+            CURLOPT_HTTPHEADER => array_merge($headers, ['User-Agent: Telegram-Bot-Manager-Updater']),
             CURLOPT_CONNECTTIMEOUT => 15,
             CURLOPT_TIMEOUT => 120,
         ]);
@@ -37,7 +30,7 @@ final class GitHubRelease
         if (isset($stream)) fclose($stream);
         if ($result === false || $status < 200 || $status >= 300) {
             if ($destination !== null) @unlink($destination);
-            if ($status === 401 || $status === 404) throw new RuntimeException('توکن به مخزن خصوصی دسترسی ندارد یا منقضی شده است. توکن خواندنی را بررسی کنید.');
+            if ($status === 404) throw new RuntimeException('مخزن عمومی یا بستهٔ انتشار در گیت‌هاب پیدا نشد.');
             throw new RuntimeException('دریافت نسخه از گیت‌هاب ناموفق بود. اتصال هاست را بررسی و دوباره تلاش کنید.');
         }
         return is_string($result) ? $result : '';
@@ -59,7 +52,7 @@ final class GitHubRelease
     {
         $location='';
         $handle=curl_init($url);
-        curl_setopt_array($handle,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_RETURNTRANSFER=>true,CURLOPT_HTTPHEADER=>['Accept: application/octet-stream','Authorization: Bearer '.$this->token,'User-Agent: Telegram-Bot-Manager-Updater'],CURLOPT_HEADERFUNCTION=>static function($ch,string $line)use(&$location):int{if(stripos($line,'Location:')===0)$location=trim(substr($line,9));return strlen($line);},CURLOPT_CONNECTTIMEOUT=>15,CURLOPT_TIMEOUT=>30]);
+        curl_setopt_array($handle,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_RETURNTRANSFER=>true,CURLOPT_HTTPHEADER=>['Accept: application/octet-stream','User-Agent: Telegram-Bot-Manager-Updater'],CURLOPT_HEADERFUNCTION=>static function($ch,string $line)use(&$location):int{if(stripos($line,'Location:')===0)$location=trim(substr($line,9));return strlen($line);},CURLOPT_CONNECTTIMEOUT=>15,CURLOPT_TIMEOUT=>30]);
         curl_exec($handle);$status=(int)curl_getinfo($handle,CURLINFO_RESPONSE_CODE);curl_close($handle);
         if($status!==302 || !filter_var($location,FILTER_VALIDATE_URL) || parse_url($location,PHP_URL_SCHEME)!=='https' || !in_array(parse_url($location,PHP_URL_HOST),['release-assets.githubusercontent.com','objects.githubusercontent.com'],true)) throw new RuntimeException('دریافت بستهٔ نسخه از گیت‌هاب ناموفق بود.');
         $file=fopen($destination,'wb');if(!$file)throw new RuntimeException('ساخت فایل موقت بسته ناموفق بود.');

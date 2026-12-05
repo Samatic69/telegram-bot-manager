@@ -4,9 +4,6 @@ session_start();
 header('Cache-Control: no-store');
 if (empty($_SESSION['is_authenticated']) || !in_array(strtolower($_SESSION['role'] ?? ''), ['owner','admin'], true)) { http_response_code(403); exit('دسترسی ندارید.'); }
 $root=dirname(__DIR__);
-$tokenFile=$root.'/tmp/github-token.php';
-if (!is_file($tokenFile)) exit('توکن خواندنی گیت‌هاب ثبت نشده است.');
-$token=require $tokenFile;
 require_once $root.'/app/GitHubRelease.php';
 $_SESSION['update_csrf']??=bin2hex(random_bytes(24));
 $error='';$version='';
@@ -14,7 +11,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
  try{
   if(!hash_equals($_SESSION['update_csrf'],(string)($_POST['csrf']??''))) throw new RuntimeException('نشست منقضی شده است. صفحه را تازه کنید.');
   $archive=tempnam(sys_get_temp_dir(),'bot-update-');
-  $version=(new GitHubRelease((string)$token))->latestPackage($archive);
+  $version=(new GitHubRelease())->latestPackage($archive);
   $zip=new ZipArchive();if($zip->open($archive)!==true)throw new RuntimeException('بستهٔ به‌روزرسانی باز نشد.');
   $stage=$root.'-update-'.bin2hex(random_bytes(5));for($i=0;$i<$zip->numFiles;$i++){$name=$zip->getNameIndex($i);if($name===false||str_contains($name,'../')||str_starts_with($name,'/'))throw new RuntimeException('مسیر فایل بسته معتبر نیست.');}if(!$zip->extractTo($stage))throw new RuntimeException('بازکردن بسته ناموفق بود.');$zip->close();@unlink($archive);
   $source=$stage.'/bot';
@@ -27,6 +24,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
    if($item->isDir()){if(!is_dir($target)&&!mkdir($target,0750,true))throw new RuntimeException('ساخت پوشهٔ نسخه جدید ناموفق بود.');}
    else {if(!is_dir(dirname($target))&&!mkdir(dirname($target),0750,true))throw new RuntimeException('ساخت مسیر نسخه جدید ناموفق بود.');if(!copy($item->getPathname(),$target))throw new RuntimeException('جایگزینی یکی از فایل‌ها ناموفق بود.');}
   }
+  @unlink($root.'/tmp/github-token.php');
   header('Location: Update.php?done='.rawurlencode($version),true,303);exit;
  }catch(Throwable $e){$error=$e->getMessage();}
 }
