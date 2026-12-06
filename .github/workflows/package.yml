@@ -34,7 +34,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: hosting-${{ github.sha }}
-          name: Telegram Bot Manager v1.0.1 — Shared Hosting
+          name: Telegram Bot Manager v1.0.2 — Shared Hosting
           make_latest: true
           files: |
             telegram-bot-manager-nutgram.zip
