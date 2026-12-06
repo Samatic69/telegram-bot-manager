@@ -131,6 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             .icon-button { width: 1.8rem; height: 1.8rem; font-size: 1rem; }
         }
     </style>
+  <link rel="stylesheet" href="ui.css?v=1.0.3">
 </head>
 <body class="bg-light">
 <div class="container py-5">

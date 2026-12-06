@@ -66,6 +66,7 @@ define('APP_NAME', 'سیستم مدیریت');
             margin-bottom: 1rem;
         }
     </style>
+  <link rel="stylesheet" href="ui.css?v=1.0.3">
 </head>
 <body>
     <div class="container">

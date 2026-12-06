@@ -133,6 +133,7 @@ $lastErrorDate = (int)($info['last_error_date'] ?? 0);
     code{direction:ltr;unicode-bidi:embed;overflow-wrap:anywhere}.hint{font-size:.9rem;color:#59657a}.footer{margin-top:18px}
     @media(max-width:560px){body{padding:12px}.card{padding:18px}.row{display:block}.value{max-width:100%;text-align:right;direction:ltr;margin-top:4px}h1{font-size:1.3rem}}
   </style>
+  <link rel="stylesheet" href="ui.css?v=1.0.3">
 </head>
 <body><main>
   <section class="card">

@@ -354,6 +354,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     button:disabled{opacity:.5;cursor:not-allowed}
     .hint{font-size:.8rem;color:#6b7280;margin-top:10px}
   </style>
+  <link rel="stylesheet" href="ui.css?v=1.0.3">
 </head>
 <body>
   <div class="card">

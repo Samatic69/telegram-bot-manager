@@ -214,7 +214,8 @@ try {
     // download
     $origName = $job['name'] ?? 'file.bin';
     $safeName = preg_replace('~[^a-zA-Z0-9._-]+~', '_', $origName);
-    $storedName = bin2hex(random_bytes(16)) . '.bin';
+    require_once $ROOT_DIR . '/modules/Files/DownloadLink.php';
+    $storedName = DownloadLink::storedName((string)$origName);
 
     $savePath = $dlDir . '/' . $storedName;
     $partPath = $savePath . '.part';
@@ -249,7 +250,7 @@ try {
         if ($host === '') json_out(['ok'=>false,'error'=>'cannot_detect_public_url'], 500);
         $tmpWebBase = $scheme . '://' . $host . rtrim($projectPath, '/') . '/tmp';
     }
-    $publicUrl = rtrim((string)$tmpWebBase, '/') . '/downloads/' . rawurlencode($storedName);
+    $publicUrl = DownloadLink::url((string)$tmpWebBase, $storedName, (string)$origName);
 
     log_write($LOG_FILE, 'info', 'mtworker_download_done', [
         'job_id'=>$jobId,

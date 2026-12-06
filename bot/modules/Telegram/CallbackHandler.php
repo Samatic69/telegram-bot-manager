@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../Files/FileDownloader.php';
+require_once __DIR__ . '/../Files/DownloadLink.php';
 require_once __DIR__ . '/../Files/RemoteUrlGuard.php';
 require_once __DIR__ . '/../Core/JsonFileStorage.php';
 require_once __DIR__ . '/../Messaging/MessageTheme.php';
@@ -155,7 +156,7 @@ final class CallbackHandler
     private function makeStoredName(string $jobId, string $originalName): string
     {
         $safe = $this->safeFilename($originalName);
-        return bin2hex(random_bytes(16)) . '.bin';
+        return DownloadLink::storedName($safe);
     }
 
     /**
@@ -248,7 +249,7 @@ final class CallbackHandler
 
     private function completeDownload(string $jobId, array $job, int $chatId, int $mid, string $storedName, int $bytes): void
     {
-        $url = $this->tmp->url('downloads', $storedName);
+        $url = DownloadLink::url($this->tmp->web(), $storedName, (string)($job['name'] ?? $storedName));
         unset($job['url']);
         $job = array_merge($job, [
             'status' => 'done',
@@ -328,7 +329,7 @@ final class CallbackHandler
             return 'forwarded';
         }
         if (empty($job['stored_name'])) {
-            $job['stored_name']=bin2hex(random_bytes(16)).'.bin';
+            $job['stored_name']=DownloadLink::storedName((string)($job['name']??'file.bin'));
             $checkpoint($job);
         }
         $name=$job['stored_name'];

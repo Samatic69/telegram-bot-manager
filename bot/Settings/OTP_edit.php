@@ -151,6 +151,7 @@ $serverFooter = include __DIR__ . '/Footer.php';
             .server-info { font-size: 0.8rem; }
         }
     </style>
+  <link rel="stylesheet" href="ui.css?v=1.0.3">
 </head>
 <body class="bg-light">
     <div class="container">

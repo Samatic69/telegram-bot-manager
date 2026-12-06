@@ -1,159 +1,20 @@
 <?php
-// Dashboard.php
-
+declare(strict_types=1);
 session_start();
-if (!isset($_SESSION['is_authenticated']) || $_SESSION['is_authenticated'] !== true) {
-    header('Location: login.php');
-    exit;
-}
-
-$buttons = [];
-if (file_exists('Dashboard_config.php')) {
-    include 'Dashboard_config.php';
-}
-
-usort($buttons, function ($a, $b) {
-    return $a['order'] <=> $b['order'];
-});
-
-$message = empty($buttons) ? "⚠️ هیچ دکمه‌ای برای نمایش وجود ندارد." : "";
+if (($_SESSION['is_authenticated'] ?? false) !== true) { header('Location: login.php'); exit; }
+$buttons=[];
+$config=__DIR__.'/Dashboard_config.php';
+if (is_file($config)) { require $config; }
+$buttons=is_array($buttons??null)?$buttons:[];
+usort($buttons,static fn($a,$b)=>(int)($a['order']??0)<=>(int)($b['order']??0));
+$queueCard=['label'=>'فایل‌های در حال پردازش','link'=>'queue.php','order'=>4,'emoji'=>'⏳'];
+$buttons[]=$queueCard;
+usort($buttons,static fn($a,$b)=>(int)($a['order']??0)<=>(int)($b['order']??0));
 ?>
-
-<!DOCTYPE html>
-<html lang="fa" dir="rtl">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>📊 داشبورد تنظیمات</title>
-    <!-- Tailwind CSS CDN -->
-    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
-    <!-- فونت وزیر -->
-    <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazir-font@v30.1.0/dist/font-face.css" rel="stylesheet">
-    <style>
-        body {
-            background: #f3f4f6; /* خاکستری روشن */
-            min-height: 100vh;
-            font-family: 'Vazir', sans-serif;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        .container {
-            max-width: 1280px;
-            margin: 2rem;
-        }
-        .button-container {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-            gap: 1.5rem;
-            padding: 1.5rem;
-            background: rgba(255, 255, 255, 0.1);
-            border-radius: 1rem;
-            backdrop-filter: blur(10px);
-        }
-        .dashboard-button {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 0.5rem;
-            padding: 1.5rem;
-            background: #0d6dfd; /* آبی روشن */
-            color: white; /* متن سفید */
-            border-radius: 0.75rem;
-            text-align: center;
-            font-size: 1.1rem;
-            font-weight: 600;
-            transition: all 0.3s ease;
-            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.15);
-            position: relative;
-            overflow: hidden;
-        }
-        .dashboard-button:hover {
-            background: #1e88e5; /* آبی روشن‌تر برای هاور */
-            transform: translateY(-4px);
-            box-shadow: 0 12px 24px rgba(0, 0, 0, 0.2);
-        }
-        .dashboard-button:active {
-            transform: translateY(0);
-            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-        }
-        .dashboard-button::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: -100%;
-            width: 100%;
-            height: 100%;
-            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
-            transition: 0.5s;
-        }
-        .dashboard-button:hover::before {
-            left: 100%;
-        }
-        .emoji {
-            font-size: 1.5rem;
-        }
-        .message-error {
-            color: #f43f5e; /* قرمز روشن */
-            font-size: 1.5rem;
-            text-align: center;
-            margin: 2rem 0;
-            font-weight: 500;
-        }
-        .header {
-            background: #0d6dfd; /* آبی روشن */
-            color: white; /* متن سفید */
-            padding: 1.5rem;
-            border-radius: 0.75rem;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-            margin-bottom: 2rem;
-        }
-        @media (max-width: 640px) {
-            .button-container {
-                grid-template-columns: 1fr;
-            }
-            .dashboard-button {
-                font-size: 1rem;
-                padding: 1.2rem;
-            }
-        }
-    </style>
-</head>
-<body><p dir="rtl"><a href="queue.php">صف و ادامهٔ پردازش</a></p>
-    <div class="container mx-auto px-4 py-8">
-        <div class="header">
-            <h1 class="text-2xl md:text-4xl font-bold text-center">📊 داشبورد تنظیمات</h1>
-        </div>
-        <div class="button-container">
-            <?php if (!empty($buttons)): ?>
-                <?php foreach ($buttons as $button): ?>
-                    <button class="dashboard-button" onclick="window.location.href='<?php echo htmlspecialchars($button['link']); ?>'">
-                        <?php if (!empty($button['emoji'])): ?>
-                            <span class="emoji"><?php echo htmlspecialchars($button['emoji']); ?></span>
-                        <?php endif; ?>
-                        <span><?php echo htmlspecialchars($button['label']); ?></span>
-                    </button>
-                <?php endforeach; ?>
-            <?php else: ?>
-                <p class="message-error"><?php echo $message; ?></p>
-            <?php endif; ?>
-        </div>
-    </div>
-
-    <!-- JavaScript برای انیمیشن بارگذاری -->
-    <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            const buttons = document.querySelectorAll('.dashboard-button');
-            buttons.forEach((button, index) => {
-                button.style.opacity = '0';
-                button.style.transform = 'scale(0.9)';
-                setTimeout(() => {
-                    button.style.transition = 'opacity 0.6s ease, transform 0.6s ease';
-                    button.style.opacity = '1';
-                    button.style.transform = 'scale(1)';
-                }, index * 150);
-            });
-        });
-    </script>
-</body>
-</html>
+<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>داشبورد مدیریت ربات</title><link rel="stylesheet" href="ui.css?v=1.0.3"><style>
+body{padding:clamp(16px,4vw,40px)!important}.dash{max-width:1120px;margin:0 auto}.hero{padding:clamp(22px,5vw,42px);border-radius:24px;background:linear-gradient(130deg,#2449c7,#3978f5);color:white;box-shadow:0 18px 40px #2449c733;margin-bottom:26px}.hero h1{font-size:clamp(1.6rem,4vw,2.4rem);margin:0}.hero p{margin:8px 0 0;color:#e8efff}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:16px}.tile{min-height:114px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:22px;border:1px solid var(--tm-line);border-radius:19px;background:white;color:var(--tm-ink);text-decoration:none;box-shadow:var(--tm-shadow);font-weight:700;transition:transform .2s,box-shadow .2s}.tile:hover{transform:translateY(-3px);box-shadow:0 18px 34px #2035571c}.tile .emoji{font-size:1.7rem}.tile.queue{border-color:#b9c9ff;background:linear-gradient(135deg,#fff,#f2f5ff)}.foot{margin-top:22px;color:var(--tm-muted);font-size:.9rem}@media(max-width:480px){.grid{grid-template-columns:1fr}.tile{min-height:82px;padding:18px}}
+</style>  <link rel="stylesheet" href="ui.css?v=1.0.3">
+</head><body><main class="dash"><header class="hero"><h1>📊 داشبورد مدیریت</h1><p>مدیریت ربات، تنظیمات و پردازش فایل‌ها</p></header><nav class="grid" aria-label="بخش‌های مدیریت">
+<?php foreach($buttons as $button): $link=(string)($button['link']??'#'); if (!preg_match('/^[A-Za-z0-9_.-]+\.php$/D',$link)) $link='#'; $label=(string)($button['label']??'بخش'); $isQueue=$link==='queue.php'; ?>
+<a class="tile<?= $isQueue?' queue':'' ?>" href="<?=htmlspecialchars($link,ENT_QUOTES,'UTF-8')?>"><span><?=htmlspecialchars($label,ENT_QUOTES,'UTF-8')?></span><?php if(!empty($button['emoji'])):?><span class="emoji" aria-hidden="true"><?=htmlspecialchars((string)$button['emoji'],ENT_QUOTES,'UTF-8')?></span><?php endif;?></a>
+<?php endforeach;?></nav><p class="foot">نسخه <?=htmlspecialchars(trim((string)@file_get_contents(dirname(__DIR__).'/VERSION')),ENT_QUOTES,'UTF-8')?> · پنل مدیریت</p></main></body></html>
