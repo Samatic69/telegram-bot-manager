@@ -18,7 +18,7 @@ $q->addItems($items);
 $q->addItems($items);
 check((int)$q->counts()['waiting']===2);
 $db=new PDO('sqlite:'.$path);
-$db->exec("UPDATE items SET state='running' WHERE id='a'");
+$db->exec("UPDATE items SET state='running',changed=0 WHERE id='a'");
 $handler=new CallbackHandler();
 check($q->runOne($handler) && $q->runOne($handler));
 $counts=$q->counts();
