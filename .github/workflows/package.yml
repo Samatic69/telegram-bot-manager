@@ -31,6 +31,7 @@ jobs:
             telegram-bot-manager-nutgram.zip
             installer-v1.0.0.php
       - name: Publish hosting release
+        if: github.ref == 'refs/heads/nutgram-hosting-release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: hosting-${{ github.sha }}
