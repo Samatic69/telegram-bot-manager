@@ -24,22 +24,11 @@ final class Security
         }
     }
 
-    /** گرفتن IP کلاینت برای لاگ‌ها و کنترل امنیت */
+    /** Use the direct peer address. Forwarding headers are untrusted unless a proxy is explicitly configured. */
     public static function clientIp(): string
     {
-        foreach ([
-            'HTTP_CLIENT_IP',
-            'HTTP_X_FORWARDED_FOR',
-            'HTTP_X_REAL_IP',
-            'REMOTE_ADDR',
-        ] as $key) {
-            $val = $_SERVER[$key] ?? '';
-            if (!empty($val)) {
-                $parts = explode(',', $val);
-                return trim($parts[0]);
-            }
-        }
-        return '0.0.0.0';
+        $ip = (string)($_SERVER['REMOTE_ADDR'] ?? '0.0.0.0');
+        return filter_var($ip, FILTER_VALIDATE_IP) ? $ip : '0.0.0.0';
     }
 
      private function otpPath(string $key): string
@@ -59,17 +48,18 @@ final class Security
         return $code;
     }
 
-    /** ذخیره OTP روی دیسک */
+    /** Store only a one-way hash; exclusive lock prevents concurrent overwrite. */
     public function storeOtp(string $key, string $code): void
     {
         $path = $this->otpPath($key);
-        $data = [
-            'code'     => $code,
-            'created'  => time(),
-            'attempts' => 0,
-        ];
-        file_put_contents($path, json_encode($data, JSON_UNESCAPED_UNICODE));
-        $this->logger->info('OTP stored', ['key' => $key, 'path' => $path]);
+        $fp = fopen($path, 'c+');
+        if (!$fp || !flock($fp, LOCK_EX)) throw new RuntimeException('ذخیره کد ورود ممکن نشد.');
+        try {
+            $data = ['hash'=>password_hash($code, PASSWORD_DEFAULT), 'created'=>time(), 'attempts'=>0];
+            rewind($fp); ftruncate($fp, 0);
+            if (fwrite($fp, json_encode($data, JSON_THROW_ON_ERROR)) === false) throw new RuntimeException('نوشتن کد ورود ناموفق بود.');
+            fflush($fp);
+        } finally { flock($fp, LOCK_UN); fclose($fp); }
     }
 
     /**
@@ -79,52 +69,20 @@ final class Security
      */
     public function verifyOtp(string $key, string $input): bool
     {
-        $path = $this->otpPath($key);
-        if (!is_file($path)) {
-            $this->logger->warning('OTP file missing', ['key' => $key]);
+        $path=$this->otpPath($key); $fp=@fopen($path,'c+');
+        if (!$fp || !flock($fp,LOCK_EX)) { if ($fp) fclose($fp); return false; }
+        try {
+            rewind($fp); $data=json_decode(stream_get_contents($fp) ?: 'null',true);
+            if (!is_array($data)) return false;
+            $created=(int)($data['created']??0); $attempts=(int)($data['attempts']??0);
+            if ($created<=0 || time()-$created>$this->otpTtl || $attempts >= $this->maxAttempts) { ftruncate($fp,0); return false; }
+            $hash=(string)($data['hash']??'');
+            // Legacy plaintext OTP remains verifiable for the current TTL, then is removed.
+            $valid=$hash!=='' ? password_verify(trim($input),$hash) : hash_equals((string)($data['code']??''),trim($input));
+            if ($valid) { ftruncate($fp,0); return true; }
+            $data['attempts']=$attempts+1; if ($data['attempts'] >= $this->maxAttempts) { ftruncate($fp,0); return false; }
+            rewind($fp); ftruncate($fp,0); fwrite($fp,json_encode($data,JSON_THROW_ON_ERROR)); fflush($fp);
             return false;
-        }
-
-        $raw = file_get_contents($path);
-        $data = json_decode($raw ?: 'null', true);
-        if (!is_array($data)) {
-            @unlink($path);
-            $this->logger->error('OTP file corrupted', ['key' => $key]);
-            return false;
-        }
-
-        $created  = (int)($data['created'] ?? 0);
-        $attempts = (int)($data['attempts'] ?? 0);
-        $code     = (string)($data['code'] ?? '');
-
-        // منقضی شده؟
-        if (time() - $created > $this->otpTtl) {
-            @unlink($path);
-            $this->logger->warning('OTP expired', ['key' => $key]);
-            return false;
-        }
-
-        // بیش از حد تلاش شده؟
-        if ($attempts >= $this->maxAttempts) {
-            @unlink($path);
-            $this->logger->warning('OTP max attempts reached', ['key' => $key]);
-            return false;
-        }
-
-        if (hash_equals($code, trim($input))) {
-            @unlink($path);
-            $this->logger->info('OTP verified', ['key' => $key]);
-            return true;
-        }
-
-        // اشتباه → افزایش attempts
-        $data['attempts'] = $attempts + 1;
-        file_put_contents($path, json_encode($data, JSON_UNESCAPED_UNICODE));
-        $this->logger->warning('OTP invalid', [
-            'key'      => $key,
-            'attempts' => $data['attempts'],
-        ]);
-
-        return false;
+        } finally { flock($fp,LOCK_UN); fclose($fp); }
     }
 }
