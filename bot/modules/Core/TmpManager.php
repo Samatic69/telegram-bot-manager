@@ -83,9 +83,9 @@ final class TmpManager
     /**
      * پاکسازی خودکار فایل‌های قدیمی پوشه downloads
      *
-     * @param int $maxAgeSeconds تعداد ثانیه‌ای که بعد از آن فایل حذف شود (پیش‌فرض: 1 ساعت)
+     * @param int $maxAgeSeconds تعداد ثانیه‌ای که بعد از آن فایل حذف شود (پیش‌فرض: 48 ساعت)
      */
-    public function autoCleanup(int $maxAgeSeconds = 3600): void
+    public function autoCleanup(int $maxAgeSeconds = 172800): void
     {
         $dir = $this->path('downloads');
         if (!is_dir($dir)) {

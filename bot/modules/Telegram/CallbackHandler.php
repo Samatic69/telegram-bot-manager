@@ -249,6 +249,10 @@ final class CallbackHandler
 
     private function completeDownload(string $jobId, array $job, int $chatId, int $mid, string $storedName, int $bytes): void
     {
+        if (!$this->users->isAllowed($chatId)) {
+            @unlink($this->tmp->path('downloads', $storedName));
+            throw new DomainException('دسترسی این کاربر غیرفعال شده است؛ فایل تحویل داده نشد.');
+        }
         $url = DownloadLink::url($this->tmp->web(), $storedName, (string)($job['name'] ?? $storedName));
         unset($job['url']);
         $job = array_merge($job, [
@@ -382,7 +386,7 @@ final class CallbackHandler
         }
         @unlink($claimedPath);
         $this->messenger->answerCallbackQuery($callbackId, 'آلبوم تأیید شد');
-        $this->messenger->editMessageText($chatId, $mid, '✅ آلبوم تأیید شد؛ فایل‌ها جداگانه پردازش می‌شوند.');
+        $this->messenger->editMessageText($chatId, $mid, '✅ فایل‌های آلبوم به‌ترتیب وارد صف پردازش شدند.');
 
         foreach ($files as $index => $file) {
             if (!is_array($file) || empty($file['file_id'])) continue;
@@ -390,7 +394,7 @@ final class CallbackHandler
             $progress = $this->messenger->sendMessage($chatId, '⏳ در حال پردازش: ' . MessageTheme::esc((string)($file['name'] ?? 'فایل')));
             $progressMid = (int)($progress['result']['message_id'] ?? 0);
             $job = array_merge($file, [
-                'status' => 'accepted',
+                'status' => 'queued',
                 'name' => (string)($file['name'] ?? 'file'),
                 'size' => (int)($file['size'] ?? 0),
                 'mime' => (string)($file['mime'] ?? 'application/octet-stream'),
@@ -498,8 +502,8 @@ final class CallbackHandler
     public function handle(array $cb): void
     {
         try {
-            $this->tmp->autoCleanup(3600);
-            $this->queue->cleanOldJobs(3600);
+            $this->tmp->autoCleanup(172800);
+            $this->queue->cleanOldJobs(30 * 86400);
 
             $cbId = (string)($cb['id'] ?? '');
             $msg  = $cb['message'] ?? null;

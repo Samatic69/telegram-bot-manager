@@ -18,7 +18,8 @@ final class TelegramFileHandler
         private FolderManager   $folders,
         private TmpManager      $tmp,
         private UserModule      $users,
-        private PendingQueue    $queue
+        private PendingQueue    $queue,
+        private WorkQueue       $workQueue
     ) {
         $this->groupStorage = new JsonFileStorage($this->logger);
     }
@@ -31,8 +32,8 @@ final class TelegramFileHandler
         }
 
         // پاکسازی خودکار
-        $this->tmp->autoCleanup(3600);
-        $this->queue->cleanOldJobs(3600);
+        $this->tmp->autoCleanup(172800);
+        $this->queue->cleanOldJobs(30 * 86400);
 
         $msg = $update['message'] ?? null;
         if (!is_array($msg)) {
@@ -201,8 +202,23 @@ final class TelegramFileHandler
         return ($p['scheme'] ?? 'https') . '://' . ($p['host'] ?? '') . ($p['path'] ?? '') . (isset($p['query']) ? '?[redacted]' : '');
     }
 
+    /** Persist an authorized item in both the MTProto state store and the FIFO dispatcher. */
+    private function enqueueAutomatically(string $jobId, array $job): bool
+    {
+        $job['status'] = 'queued';
+        try {
+            $this->queue->put($jobId, $job);
+            $this->workQueue->addItems([$jobId => $job]);
+            return true;
+        } catch (Throwable $e) {
+            $this->logger->error('automatic_queue_insert_failed', ['job_id' => $jobId, 'error' => $e->getMessage()]);
+            $this->messenger->sendMessage((int)($job['user'] ?? 0), '❌ فایل دریافت شد اما ثبت آن در صف ناموفق بود. لطفاً چند لحظه بعد دوباره ارسال کنید.');
+            return false;
+        }
+    }
+
     /**
-     * صف‌بندی لینک‌ها برای کاربر (برای هر لینک یک confirm جدا)
+     * صف‌بندی لینک‌ها برای کاربر (هر لینک به‌صورت خودکار وارد صف می‌شود)
      */
     private function queueLinksForUser(array $msg, int $uid, array $urls): void
     {
@@ -221,7 +237,7 @@ final class TelegramFileHandler
     }
 
     /**
-     * صف‌بندی یک لینک + ارسال پیام تایید
+     * صف‌بندی خودکار یک لینک برای کاربر فعال
      */
     private function queueSingleLink(array $msg, int $uid, string $url): void
     {
@@ -257,18 +273,15 @@ final class TelegramFileHandler
         $jobId  = md5("link|{$uid}|{$url}|" . ($srcMid ?: uniqid('', true)));
 
         $sizeLabel = $size > 0 ? MessageTheme::sizeMB($size) : 'نامشخص';
-        $text      = "🔗 لینک شناسایی شد\n\n" . MessageTheme::confirm($name, $sizeLabel, $mime, null);
-
-        // ✅ پیام تایید را بفرست و confirm_mid را ذخیره کن
-        $sent = $this->messenger->sendMessage(
-            $uid,
-            $text,
-            ['reply_markup' => MessageTheme::confirmKeyboard($jobId)]
-        );
+        $text = "📥 لینک دریافت شد و به‌ترتیب وارد صف پردازش شد.\n" .
+            "🪪 نام فایل: " . MessageTheme::esc($name) . "\n" .
+            "📦 حجم: " . MessageTheme::esc($sizeLabel) . "\n" .
+            "🧩 نوع: " . MessageTheme::esc($mime);
+        $sent = $this->messenger->sendMessage($uid, $text);
         $confirmMid = (int)($sent['result']['message_id'] ?? 0);
 
         $jobData = [
-            'status'             => 'pending_confirm',
+            'status'             => 'queued',
             'name'               => $name,
             'size'               => $size,
             'mime'               => $mime,
@@ -282,9 +295,9 @@ final class TelegramFileHandler
             'url'                => $url,
             'ts'                 => date('Y-m-d H:i:s'),
         ];
-        $this->queue->put($jobId, $jobData);
+        $this->enqueueAutomatically($jobId, $jobData);
 
-        $this->logger->info('link_confirm_queued', [
+        $this->logger->info('link_auto_queued', [
             'job'          => $jobId,
             'url'          => $this->safeUrlForLog($url),
             'size'         => $size,
@@ -339,23 +352,17 @@ final class TelegramFileHandler
         $srcMid = (int)($msg['message_id'] ?? 0);
         $jobId  = md5("tg|{$uid}|{$name}|" . ($srcMid ?: uniqid('', true)));
 
-        $textPreview = MessageTheme::confirm(
-            $name,
-            MessageTheme::sizeMB($size),
-            $mime,
-            $dims
-        );
+        $textPreview = "📥 فایل دریافت شد و به‌ترتیب وارد صف پردازش شد.\n" .
+            "🪪 نام فایل: " . MessageTheme::esc($name) . "\n" .
+            "📦 حجم: " . MessageTheme::esc(MessageTheme::sizeMB($size)) . "\n" .
+            "🧩 نوع: " . MessageTheme::esc($mime) .
+            ($dims ? "\n📐 ابعاد: " . MessageTheme::esc((string)$dims) : '');
 
-        // ✅ پیام تایید را بفرست و confirm_mid را ذخیره کن
-        $sent = $this->messenger->sendMessage(
-            $uid,
-            $textPreview,
-            ['reply_markup' => MessageTheme::confirmKeyboard($jobId)]
-        );
+        $sent = $this->messenger->sendMessage($uid, $textPreview);
         $confirmMid = (int)($sent['result']['message_id'] ?? 0);
 
         $jobData = [
-            'status'             => 'pending_confirm',
+            'status'             => 'queued',
             'name'               => $name,
             'size'               => $size,
             'mime'               => $mime,
@@ -369,9 +376,9 @@ final class TelegramFileHandler
             'file_id'            => $fileId,
             'ts'                 => date('Y-m-d H:i:s'),
         ];
-        $this->queue->put($jobId, $jobData);
+        $this->enqueueAutomatically($jobId, $jobData);
 
-        $this->logger->info('confirm message queued', [
+        $this->logger->info('file_auto_queued', [
             'saved_name'   => $name,
             'job'          => $jobId,
             'size'         => $size,
@@ -548,11 +555,12 @@ final class TelegramFileHandler
 
         $text = MessageTheme::albumSummary($count, $totalSize);
 
+        $text .= "\n\n✅ فایل‌های این آلبوم بدون نیاز به تأیید جداگانه، به‌ترتیب پردازش می‌شوند.";
         if (empty($data['summary_mid'])) {
             $sent = $this->messenger->sendMessage(
                 $uid,
                 $text,
-                ['reply_markup' => MessageTheme::groupConfirmKeyboard($groupId)]
+                []
             );
             $data['summary_mid'] = (int)($sent['result']['message_id'] ?? 0);
         } else {
@@ -560,7 +568,7 @@ final class TelegramFileHandler
                 $uid,
                 (int)$data['summary_mid'],
                 $text,
-                ['reply_markup' => MessageTheme::groupConfirmKeyboard($groupId)]
+                []
             );
         }
 
@@ -571,8 +579,19 @@ final class TelegramFileHandler
         }
 
         $this->groupStorage->save($path, $data);
+        $jobId = md5('album|' . $uid . '|' . $groupId . '|' . $sourceMid);
+        $jobData = array_merge($file, [
+            'status' => 'queued',
+            'user' => $uid,
+            'src_chat_id' => $uid,
+            'src_message_id' => $sourceMid,
+            'confirm_message_id' => 0,
+            'group' => $groupId,
+            'ts' => date('Y-m-d H:i:s'),
+        ]);
+        $this->enqueueAutomatically($jobId, $jobData);
 
-        $this->logger->info('group file queued', [
+        $this->logger->info('group_file_auto_queued', [
             'group' => $groupId,
             'count' => $count,
         ]);

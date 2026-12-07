@@ -7,7 +7,17 @@ function processNext(): bool {
     [, $callbacks] = services($settings);
     return (new WorkQueue())->runOne($callbacks);
 }
+function processBatch(int $maxSeconds = 45, int $maxJobs = 40): int {
+    $start = microtime(true);
+    $processed = 0;
+    while ($processed < max(1, $maxJobs)) {
+        if ($processed > 0 && microtime(true) - $start >= max(1, $maxSeconds)) break;
+        if (!processNext()) break;
+        $processed++;
+    }
+    return $processed;
+}
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
-    processNext();
+    processBatch(45, 40);
     file_put_contents(dirname(__DIR__).'/tmp/cron-last', (string)time(), LOCK_EX);
 }

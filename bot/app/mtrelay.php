@@ -96,6 +96,21 @@ $job = is_array($queue) ? ($queue[$jobId] ?? null) : null;
 if (!is_array($job) || (int)($job['user'] ?? 0) !== $chatId || (int)($job['confirm_message_id'] ?? 0) !== $confirmMid) {
     relay_exit(['ok' => false, 'error' => 'job_mismatch'], 404);
 }
+$userFile = $root . '/Settings/UserManager.php';
+$userData = is_file($userFile) ? include $userFile : null;
+$allowed = false;
+if (is_array($userData) && is_array($userData['users'] ?? null)) {
+    foreach ($userData['users'] as $user) {
+        if (is_array($user) && (int)($user['id'] ?? 0) === $chatId && strtolower((string)($user['status'] ?? '')) === 'active') {
+            $allowed = true;
+            break;
+        }
+    }
+}
+if (!$allowed) {
+    relay_queue_update($queueFile, $jobId, ['status' => 'failed', 'failure_reason' => 'user_inactive']);
+    relay_exit(['ok' => false, 'error' => 'user_inactive'], 403);
+}
 
 if ($status === 'failed') {
     $result = telegram_post($token, 'editMessageText', [

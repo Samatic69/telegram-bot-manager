@@ -1,397 +1,47 @@
 <?php
-// Dashboard_config_Edit.php
-
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
-if (!isset($_SESSION['is_authenticated']) || $_SESSION['is_authenticated'] !== true) {
-    header('Location: login.php');
-    exit;
-}
-
-$buttons = [];
-$message = "";
-
-// بررسی وجود فایل کانفیگ و ایجاد آن در صورت عدم وجود
-if (!file_exists('Dashboard_config.php')) {
-    $content = "<?php\n\n// دکمه‌ها\n\$buttons = [];\n";
-    file_put_contents('Dashboard_config.php', $content);
-}
-
-// بارگذاری دکمه‌ها
-include 'Dashboard_config.php';
-
-// مرتب‌سازی دکمه‌ها بر اساس مقدار order
-usort($buttons, function ($a, $b) {
-    return $a['order'] <=> $b['order'];
-});
-
-// پیدا کردن اولین عدد موجود برای ترتیب
-function getNextOrder($buttons) {
-    $orders = array_column($buttons, 'order');
-    sort($orders);
-    $nextOrder = 1;
-    foreach ($orders as $order) {
-        if ($order > $nextOrder) {
-            break;
-        }
-        $nextOrder = $order + 1;
+declare(strict_types=1);
+session_start();
+if (($_SESSION['is_authenticated'] ?? false) !== true) { header('Location: login.php'); exit; }
+if (!in_array(strtolower((string)($_SESSION['role'] ?? '')), ['owner','admin'], true)) { http_response_code(403); exit('دسترسی ندارید.'); }
+$file=__DIR__.'/Dashboard_config.php';
+$buttons=[];
+if (is_file($file)) { require $file; }
+$buttons=is_array($buttons??null)?$buttons:[];
+if (!array_filter($buttons,static fn($b)=>is_array($b)&&($b['link']??'')==='queue.php')) $buttons[]=['label'=>'فایل‌های در حال پردازش','link'=>'queue.php','order'=>4,'emoji'=>'⏳','locked'=>true];
+usort($buttons,static fn($a,$b)=>(int)($a['order']??0)<=>(int)($b['order']??0));
+$_SESSION['dashboard_csrf']??=bin2hex(random_bytes(24)); $csrf=(string)$_SESSION['dashboard_csrf'];
+$message=''; $error='';
+if ($_SERVER['REQUEST_METHOD']==='POST') {
+  if (!hash_equals($csrf,(string)($_POST['csrf']??''))) { http_response_code(400); $error='نشست فرم معتبر نیست؛ صفحه را تازه‌سازی کنید.'; }
+  elseif (isset($_POST['save'])) {
+    $labels=$_POST['label']??[]; $links=$_POST['link']??[]; $orders=$_POST['order']??[]; $emojis=$_POST['emoji']??[];
+    if (!is_array($labels)||count($labels)>40) $error='تعداد دکمه‌ها معتبر نیست.';
+    else {
+      $next=[]; $hasQueue=false;
+      foreach ($labels as $i=>$label) {
+        $link=trim((string)($links[$i]??''));
+        if ($link==='queue.php') { $hasQueue=true; $label=trim((string)$label) ?: 'فایل‌های در حال پردازش'; $emoji=trim((string)($emojis[$i]??'⏳')); $order=max(1,min(999,(int)($orders[$i]??4))); $next[]=['label'=>$label,'link'=>'queue.php','order'=>$order,'emoji'=>$emoji]; continue; }
+        if (!preg_match('/^[A-Za-z0-9_.-]+\.php$/D',$link) || !is_file(__DIR__.'/'.$link)) continue;
+        $label=trim((string)$label); if ($label==='') $label='بخش مدیریت';
+        $next[]=['label'=>mb_substr($label,0,80),'link'=>$link,'order'=>max(1,min(999,(int)($orders[$i]??10))),'emoji'=>mb_substr(trim((string)($emojis[$i]??'')),0,8)];
+      }
+      if (!$hasQueue) $next[]=['label'=>'فایل‌های در حال پردازش','link'=>'queue.php','order'=>4,'emoji'=>'⏳'];
+      usort($next,static fn($a,$b)=>$a['order']<=>$b['order']);
+      $content="<?php\n\n// دکمه‌های قابل‌نمایش داشبورد\n\$buttons = ".var_export($next,true).";\n";
+      $tmp=$file.'.'.bin2hex(random_bytes(5)).'.tmp';
+      if (file_put_contents($tmp,$content,LOCK_EX)===false || !rename($tmp,$file)) { @unlink($tmp); $error='ذخیره تنظیمات داشبورد ناموفق بود. دسترسی نوشتن پوشه را بررسی کنید.'; }
+      else { $buttons=$next; $message='تغییرات داشبورد ذخیره شد.'; }
     }
-    return $nextOrder;
+  } elseif (isset($_POST['add'])) { $buttons[]=['label'=>'بخش جدید','link'=>'','order'=>count($buttons)+1,'emoji'=>'✨']; }
 }
-
-// اضافه کردن دکمه جدید
-if (isset($_POST['add_button'])) {
-    $buttons[] = ['label' => '', 'link' => '', 'order' => getNextOrder($buttons), 'emoji' => ''];
-    // ذخیره دکمه‌های جدید در فایل
-    $content = "<?php\n\n// دکمه‌ها\n\$buttons = " . var_export($buttons, true) . ";\n";
-    file_put_contents('Dashboard_config.php', $content);
-}
-
-// حذف دکمه
-if (isset($_POST['delete_button'])) {
-    $indexToDelete = intval($_POST['delete_button']);
-    if (isset($buttons[$indexToDelete])) {
-        unset($buttons[$indexToDelete]);
-        $buttons = array_values($buttons);
-        // ذخیره تغییرات پس از حذف
-        $content = "<?php\n\n// دکمه‌ها\n\$buttons = " . var_export($buttons, true) . ";\n";
-        file_put_contents('Dashboard_config.php', $content);
-    }
-}
-
-// پردازش فرم برای ویرایش دکمه‌ها
-if ($_SERVER['REQUEST_METHOD'] == 'POST' && !isset($_POST['add_button']) && !isset($_POST['delete_button']) && !isset($_POST['exit'])) {
-    $buttons = [];
-    foreach ($_POST['label'] as $index => $label) {
-        $link = $_POST['link'][$index] ?? '';
-        $order = isset($_POST['order'][$index]) ? intval($_POST['order'][$index]) : 0;
-        $emoji = $_POST['emoji'][$index] ?? '';
-        $buttons[] = ['label' => $label, 'link' => $link, 'order' => $order, 'emoji' => $emoji];
-    }
-
-    // ذخیره دکمه‌ها به فایل Dashboard_config.php
-    $content = "<?php\n\n// دکمه‌ها\n\$buttons = " . var_export($buttons, true) . ";\n";
-    file_put_contents('Dashboard_config.php', $content);
-
-    $message = "✅ ویرایش‌ها با موفقیت ذخیره شد!";
-}
-
-// پردازش دکمه خروج
-if (isset($_POST['exit'])) {
-    header("Location: Dashboard.php");
-    exit();
-}
-
-// لیست ایموجی‌ها
-$emojis = [
-    '🔧', '👤', '⚙️', '📈', '📊', '🔔', '📝', '🔍', '💾', '🚀',
-    '😊', '👍', '❤️', '⭐', '🔥', '🎉', '🏠', '📚', '🛠️', '📅',
-    '💡', '🔒', '📩', '🌐', '⚡', '🗂️', '📋', '🎯', '🔄', '🖥️',
-    '🗑️', '➕', '💻', '📱', '⚠️', '✅', '🚪', '👥', '📢', '🛡️'
-];
+$allowed=[]; foreach (glob(__DIR__.'/*.php')?:[] as $candidate) { $name=basename($candidate); if (preg_match('/^[A-Za-z0-9_.-]+\.php$/D',$name) && !in_array($name,['login.php','logout.php','install.php','Dashboard_config_Edit.php','queue.php','Download.php'],true)) $allowed[]=$name; }
+sort($allowed);
 ?>
-
-<!DOCTYPE html>
-<html lang="fa" dir="rtl">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>✏️ ویرایش دکمه‌ها</title>
-    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/gh/rastikerdar/vazir-font@v30.1.0/dist/font-face.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <style>
-        body {
-            background: #f3f4f6;
-            min-height: 100vh;
-            font-family: 'Vazir', sans-serif;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-        }
-        .form-container {
-            background: rgba(255, 255, 255, 0.1);
-            padding: 2rem;
-            border-radius: 1rem;
-            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.15);
-            backdrop-filter: blur(10px);
-            width: 90%;
-            max-width: 600px;
-            margin: 2rem;
-        }
-        .header {
-            background: #0d6dfd;
-            color: white;
-            padding: 1.5rem;
-            border-radius: 0.75rem;
-            text-align: center;
-            margin-bottom: 2rem;
-        }
-        .button-container {
-            display: flex;
-            flex-direction: column;
-            gap: 1.5rem;
-            margin-bottom: 1.5rem;
-        }
-        .input-group {
-            background: white;
-            padding: 1rem;
-            border-radius: 0.75rem;
-            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-        }
-        input[type='text'], input[type='number'] {
-            width: 100%;
-            padding: 0.75rem;
-            margin: 0.5rem 0;
-            border: 1px solid #d1d5db;
-            border-radius: 0.5rem;
-            font-size: 1rem;
-            color: #1f2937;
-            transition: border-color 0.3s ease;
-        }
-        input:focus {
-            outline: none;
-            border-color: #0d6dfd;
-            box-shadow: 0 0 5px rgba(13, 109, 253, 0.3);
-        }
-        label {
-            font-weight: 500;
-            color: #1f2937;
-            margin-bottom: 0.25rem;
-            display: block;
-        }
-        .emoji-container {
-            position: relative;
-        }
-        .emoji-input {
-            cursor: pointer;
-        }
-        .emoji-picker {
-            display: none;
-            position: absolute;
-            top: 100%;
-            left: 0;
-            right: 0;
-            background: white;
-            border: 1px solid #d1d5db;
-            border-radius: 0.5rem;
-            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-            height: 60px;
-            overflow-x: auto;
-            overflow-y: hidden;
-            white-space: nowrap;
-            z-index: 1000;
-            padding: 0.5rem;
-            scroll-behavior: smooth;
-            -webkit-overflow-scrolling: touch;
-        }
-        .emoji-option {
-            display: inline-block;
-            padding: 0.5rem;
-            text-align: center;
-            cursor: pointer;
-            border-radius: 0.25rem;
-            transition: background 0.2s;
-            font-size: 1.5rem;
-            margin-right: 0.5rem;
-        }
-        .emoji-option:hover {
-            background: #e5e7eb;
-        }
-        .action-button {
-            padding: 0.75rem 1.5rem;
-            color: white;
-            border: none;
-            border-radius: 0.5rem;
-            font-size: 1rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.3s ease;
-            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-            position: relative;
-            overflow: hidden;
-            margin: 0.5rem;
-        }
-        .action-button.save {
-            background: #28a745;
-        }
-        .action-button.save:hover {
-            background: #218838;
-            transform: translateY(-2px);
-            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
-        }
-        .action-button.refresh {
-            background: #0d6efd;
-        }
-        .action-button.refresh:hover {
-            background: #1e88e5;
-            transform: translateY(-2px);
-            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
-        }
-        .action-button.exit {
-            background: #6c757d;
-        }
-        .action-button.exit:hover {
-            background: #5c636a;
-            transform: translateY(-2px);
-            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
-        }
-        .action-button.add {
-            background: #28a745;
-        }
-        .action-button.add:hover {
-            background: #218838;
-            transform: translateY(-2px);
-            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
-        }
-        .action-button.delete {
-            background: #f43f5e;
-        }
-        .action-button.delete:hover {
-            background: #e11d48;
-            transform: translateY(-2px);
-            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
-        }
-        .action-button:active {
-            transform: translateY(0);
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-        }
-        .action-button::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: -100%;
-            width: 100%;
-            height: 100%;
-            background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
-            transition: 0.5s;
-        }
-        .action-button:hover::before {
-            left: 100%;
-        }
-        .button-group {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 0.5rem;
-            justify-content: flex-end;
-            align-items: center;
-        }
-        .message-success {
-            color: #10b981;
-            font-size: 1.25rem;
-            text-align: center;
-            margin-top: 1.5rem;
-            font-weight: 500;
-        }
-        @media (max-width: 640px) {
-            .form-container {
-                padding: 1.5rem;
-            }
-            .action-button {
-                font-size: 0.9rem;
-                padding: 0.6rem 1rem;
-            }
-            .emoji-option {
-                font-size: 1.2rem;
-                padding: 0.3rem;
-                margin-right: 0.3rem;
-            }
-            .emoji-picker {
-                height: 50px;
-            }
-        }
-        @media (min-width: 641px) {
-            .emoji-picker {
-                width: 400px;
-            }
-        }
-    </style>
-  <link rel="stylesheet" href="ui.css?v=1.0.3">
-</head>
-<body>
-    <div class="form-container">
-        <div class="header">
-            <h2 class="text-2xl md:text-3xl font-bold">✏️ ویرایش دکمه‌ها</h2>
-        </div>
-        <form method="post">
-            <input type="hidden" name="csrf_token" value="<?php echo htmlspecialchars(bin2hex(random_bytes(32)), ENT_QUOTES, 'UTF-8'); ?>">
-            <?php foreach ($buttons as $index => $button): ?>
-                <div class="button-container">
-                    <div class="input-group">
-                        <label>نام دکمه:</label>
-                        <input type="text" name="label[]" value="<?php echo htmlspecialchars($button['label'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <label>آدرس:</label>
-                        <input type="text" name="link[]" value="<?php echo htmlspecialchars($button['link'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <label>ترتیب:</label>
-                        <input type="number" name="order[]" value="<?php echo htmlspecialchars($button['order'], ENT_QUOTES, 'UTF-8'); ?>">
-                        <label>ایموجي (اختیاری):</label>
-                        <div class="emoji-container">
-                            <input type="text" name="emoji[]" class="emoji-input" value="<?php echo htmlspecialchars($button['emoji'] ?? '', ENT_QUOTES, 'UTF-8'); ?>" readonly onclick="togglePicker('picker-<?php echo $index; ?>')">
-                            <div class="emoji-picker" id="picker-<?php echo $index; ?>">
-                                <?php foreach ($emojis as $emoji): ?>
-                                    <span class="emoji-option" onclick="selectEmoji('<?php echo $index; ?>', '<?php echo $emoji; ?>')"><?php echo $emoji; ?></span>
-                                <?php endforeach; ?>
-                                <span class="emoji-option" onclick="selectEmoji('<?php echo $index; ?>', '')">بدون ایموجی</span>
-                            </div>
-                        </div>
-                        <button type="submit" name="delete_button" value="<?php echo $index; ?>" class="action-button delete">🗑️ حذف دکمه</button>
-                    </div>
-                </div>
-            <?php endforeach; ?>
-            <div class="button-group">
-                <button type="submit" name="add_button" class="action-button add">➕ اضافه کردن دکمه جدید</button>
-                <button type="submit" class="action-button save">
-                    <i class="bi bi-save"></i> ذخیره
-                </button>
-                <button type="button" onclick="location.reload();" class="action-button refresh">
-                    <i class="bi bi-arrow-repeat"></i> بروزرسانی
-                </button>
-                <button type="submit" name="exit" class="action-button exit">
-                    <i class="bi bi-box-arrow-right"></i> بازگشت
-                </button>
-            </div>
-        </form>
-        <?php if (!empty($message)): ?>
-            <p class="message-success"><?php echo htmlspecialchars($message, ENT_QUOTES, 'UTF-8'); ?></p>
-        <?php endif; ?>
-    </div>
-
-    <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            const elements = document.querySelectorAll('.input-group, .action-button, .message-success');
-            elements.forEach((el, index) => {
-                el.style.opacity = '0';
-                el.style.transform = 'scale(0.9)';
-                setTimeout(() => {
-                    el.style.transition = 'opacity 0.6s ease, transform 0.6s ease';
-                    el.style.opacity = '1';
-                    el.style.transform = 'scale(1)';
-                }, index * 100);
-            });
-        });
-
-        function togglePicker(pickerId) {
-            const picker = document.getElementById(pickerId);
-            const isVisible = picker.style.display === 'flex';
-            document.querySelectorAll('.emoji-picker').forEach(p => p.style.display = 'none');
-            picker.style.display = isVisible ? 'none' : 'flex';
-        }
-
-        function selectEmoji(index, emoji) {
-            const input = document.getElementsByName('emoji[]')[index];
-            input.value = emoji;
-            document.getElementById(`picker-${index}`).style.display = 'none';
-        }
-
-        document.addEventListener('click', (event) => {
-            if (!event.target.closest('.emoji-container')) {
-                document.querySelectorAll('.emoji-picker').forEach(picker => {
-                    picker.style.display = 'none';
-                });
-            }
-        });
-    </script>
-</body>
-</html>
+<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>تنظیمات داشبورد</title><link rel="stylesheet" href="ui.css?v=1.0.4"><style>
+body{padding:clamp(14px,4vw,36px)!important}.page{max-width:980px;margin:0 auto}.hero,.card{background:#fff;border:1px solid var(--tm-line);border-radius:20px;padding:clamp(18px,4vw,28px);box-shadow:var(--tm-shadow);margin-bottom:16px}.hero{background:linear-gradient(130deg,#2449c7,#3978f5);color:white}.hero h1{margin:0}.hero p{margin:8px 0 0;color:#e8efff}.item{border:1px solid var(--tm-line);border-radius:16px;padding:16px;margin:12px 0;background:#fff}.fields{display:grid;grid-template-columns:2fr 2fr .7fr .8fr;gap:12px}.fields label{display:block;font-weight:700;margin-bottom:6px}.fields input,.fields select{width:100%;min-height:44px;border:1px solid var(--tm-line);border-radius:10px;padding:9px 11px;background:#fff}.locked{display:inline-block;margin-top:8px;color:#2948a8;background:#eef3ff;padding:5px 10px;border-radius:20px}.actions{display:flex;gap:10px;flex-wrap:wrap}.actions button,.actions a{border:0;border-radius:12px;padding:11px 18px;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}.save{background:var(--tm-blue);color:#fff}.secondary{background:#eef2f8;color:#25324a}.msg{padding:12px;border-radius:12px;background:#e8f7ef;color:#087443}.err{padding:12px;border-radius:12px;background:#fff0f0;color:#a52d35}@media(max-width:680px){.fields{grid-template-columns:1fr 1fr}.fields label:first-child,.fields label:nth-child(2){grid-column:span 2}}
+</style></head><body><main class="page"><header class="hero"><h1>🛠 تنظیمات داشبورد</h1><p>عنوان، ترتیب و آیکون کارت‌های داشبورد را از همین‌جا مدیریت کنید.</p></header>
+<?php if($message):?><p class="msg"><?=htmlspecialchars($message,ENT_QUOTES,'UTF-8')?></p><?php endif;?><?php if($error):?><p class="err" role="alert"><?=htmlspecialchars($error,ENT_QUOTES,'UTF-8')?></p><?php endif;?>
+<form method="post"><input type="hidden" name="csrf" value="<?=htmlspecialchars($csrf,ENT_QUOTES,'UTF-8')?>"><section class="card">
+<?php foreach($buttons as $i=>$b): if(!is_array($b))continue; $link=(string)($b['link']??''); $isQueue=$link==='queue.php'; ?>
+<article class="item"><div class="fields"><label>عنوان کارت<input name="label[<?=$i?>]" maxlength="80" value="<?=htmlspecialchars((string)($b['label']??''),ENT_QUOTES,'UTF-8')?>"></label><label>صفحه مقصد<select name="link[<?=$i?>]" <?= $isQueue?'disabled':'' ?>><option value="">انتخاب صفحه</option><?php foreach($allowed as $option):?><option value="<?=htmlspecialchars($option,ENT_QUOTES,'UTF-8')?>" <?=$link===$option?'selected':''?>><?=htmlspecialchars($option,ENT_QUOTES,'UTF-8')?></option><?php endforeach;?></select><?php if($isQueue):?><input type="hidden" name="link[<?=$i?>]" value="queue.php"><span class="locked">کارت صف برای دسترسی سریع ثابت است و حذف نمی‌شود.</span><?php endif;?></label><label>ترتیب<input type="number" min="1" max="999" name="order[<?=$i?>]" value="<?=(int)($b['order']??10)?>"></label><label>ایموجی<input name="emoji[<?=$i?>]" maxlength="8" value="<?=htmlspecialchars((string)($b['emoji']??''),ENT_QUOTES,'UTF-8')?>"></label></div></article>
+<?php endforeach;?></section><div class="actions"><button class="save" name="save" value="1">ذخیره تغییرات</button><button class="secondary" name="add" value="1" formnovalidate>افزودن کارت</button><a class="secondary" href="Dashboard.php">بازگشت به داشبورد</a></div></form></main></body></html>

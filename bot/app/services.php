@@ -7,6 +7,7 @@ require_once dirname(__DIR__) . '/modules/Core/JsonFileStorage.php';
 require_once dirname(__DIR__) . '/modules/Core/FolderManager.php';
 require_once dirname(__DIR__) . '/modules/Core/TmpManager.php';
 require_once dirname(__DIR__) . '/modules/Queue/PendingQueue.php';
+require_once __DIR__ . '/WorkQueue.php';
 
 require_once dirname(__DIR__) . '/modules/Messaging/MessageTheme.php';
 require_once dirname(__DIR__) . '/modules/Messaging/Telegram/MessageHandler.php';
@@ -23,7 +24,8 @@ function services(SettingsManager $settings): array {
     $queue    = new PendingQueue($tmp->path('queue', 'pending_jobs.json'), $logger);
     $mess     = new SafeMessenger(new MessageHandler($telegramToken, $logger), $logger);
     $users    = new UserModule($settings, $logger);
+    $workQueue = new WorkQueue();
 
-    return [new TelegramFileHandler($settings,$mess,$logger,$folders,$tmp,$users,$queue),
+    return [new TelegramFileHandler($settings,$mess,$logger,$folders,$tmp,$users,$queue,$workQueue),
         new CallbackHandler($settings,$logger,$tmp,$queue,$mess,$users), $users];
 }

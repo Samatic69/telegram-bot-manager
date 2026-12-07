@@ -7,6 +7,7 @@ header('Cache-Control: no-cache, must-revalidate');
 
 require_once __DIR__.'/app/services.php';
 require_once __DIR__.'/app/WorkQueue.php';
+require_once __DIR__.'/app/run.php';
 try {
     $settings = new SettingsManager(__DIR__ . '/Settings/config.php');
     $telegramToken = (string)$settings->get('telegram.API_KEY', '');
@@ -62,6 +63,10 @@ try {
     });
     $bot->run();
     echo json_encode(['ok'=>true]);
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+        try { processBatch(8, 3); } catch (Throwable $e) { error_log('post-webhook queue runner failed: ' . get_class($e)); }
+    }
 } catch (Throwable $e) {
     $logger = $logger ?? new Logger(['log'=>['log_file'=>'yes', 'log_file_name'=>'emergency.log', 'log_type'=>'advanced', 'timezone'=>'Asia/Tehran']]);
     $logger->error('Top-level error', ['error'=>$e->getMessage(), 'trace'=>$e->getTraceAsString()]);

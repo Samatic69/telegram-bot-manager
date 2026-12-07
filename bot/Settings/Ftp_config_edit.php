@@ -213,7 +213,7 @@ $serverFooter = include __DIR__ . '/Footer.php';
             }
         }
     </style>
-  <link rel="stylesheet" href="ui.css?v=1.0.3">
+  <link rel="stylesheet" href="ui.css?v=1.0.4">
 </head>
 <body class="bg-light">
     <div class="container">

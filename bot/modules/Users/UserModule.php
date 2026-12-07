@@ -103,13 +103,6 @@ final class UserModule
             }
         }
 
-        // ✅ fallback اختیاری: اگر در config owner_id تعریف شده بود
-        // (نام کلیدها را حدسی گذاشتم تا با پروژه‌های مختلف بخورد)
-        $owner = (int)($this->settings->get('telegram.owner_id', 0));
-        if ($owner > 0 && $owner === $id) {
-            return true;
-        }
-
         return false;
     }
 
