@@ -223,6 +223,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             header("Location: ?t=" . time()); exit;
         }
 
+        if (!$security->allowOtpRequest('ip:' . Security::clientIp(), 10, 600)) {
+            $_SESSION['flash_error'] = '⏱ درخواست ورود از این اتصال موقتاً محدود شده است؛ کمی بعد دوباره تلاش کنید.';
+            header('Location: ?t=' . time()); exit;
+        }
+
         $db = normalizeDb(loadUserManagerSafe($userDbFile));
         $user = findUserByUsername($db['users'], $username);
 
@@ -242,16 +247,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $chatId = (int)($user['id'] ?? 0);
-        $rateIdentity = 'ip:' . Security::clientIp() . '|user:' . $chatId;
+        if ($chatId <= 0) {
+            $_SESSION['flash_error'] = '❌ شناسه کاربر معتبر نیست.';
+            header('Location: ?t=' . time()); exit;
+        }
+        $rateIdentity = 'user:' . $chatId;
         if (!$security->allowOtpRequest($rateIdentity, 3, 300)) {
             $_SESSION['flash_error'] = '⏱ درخواست کد برای این حساب از حد مجاز گذشته است؛ چند دقیقه دیگر دوباره تلاش کنید.';
             header('Location: ?t=' . time()); exit;
         }
-        if ($chatId <= 0) {
-            $_SESSION['flash_error'] = "❌ شناسه کاربر معتبر نیست.";
-            header("Location: ?t=" . time()); exit;
-        }
-
         try {
             $otp = $security->generateOtp($OTP_LENGTH);
             $otpKey='login_'.strtolower($username).'_'.$chatId.'_'.($setupPending['nonce']??'active');
