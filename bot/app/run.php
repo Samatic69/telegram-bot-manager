@@ -4,7 +4,8 @@ require_once __DIR__.'/services.php';
 require_once __DIR__.'/WorkQueue.php';
 function processNext(): bool {
     $settings = new SettingsManager(dirname(__DIR__).'/Settings/config.php');
-    [, $callbacks] = services($settings);
+    [$files, $callbacks] = services($settings);
+    $files->maintenance();
     return (new WorkQueue())->runOne($callbacks);
 }
 function processBatch(int $maxSeconds = 45, int $maxJobs = 40): int {

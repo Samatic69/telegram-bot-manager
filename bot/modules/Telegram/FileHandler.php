@@ -24,6 +24,12 @@ final class TelegramFileHandler
         $this->groupStorage = new JsonFileStorage($this->logger);
     }
 
+    public function maintenance(): void
+    {
+        $this->tmp->autoCleanup(172800);
+        $this->queue->cleanOldJobs(30 * 86400);
+    }
+
     public function run(?array $update = null): void
     {
         $update = $update ?? json_decode(file_get_contents('php://input') ?: '{}', true);
@@ -31,9 +37,7 @@ final class TelegramFileHandler
             return;
         }
 
-        // پاکسازی خودکار
-        $this->tmp->autoCleanup(172800);
-        $this->queue->cleanOldJobs(30 * 86400);
+        $this->maintenance();
 
         $msg = $update['message'] ?? null;
         if (!is_array($msg)) {

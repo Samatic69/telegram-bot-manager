@@ -64,7 +64,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
 }
 $done=(string)($_GET['done']??'');
 ?>
-<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>به‌روزرسانی</title><link rel="stylesheet" href="ui.css?v=1.0.4"><style>body{padding:24px!important}main{max-width:760px;margin:6vh auto;background:#fff;border:1px solid #e4eaf2;border-radius:22px;padding:clamp(20px,5vw,36px);box-shadow:0 12px 32px #20355714}p{color:#66758b}button{background:#315eea;color:#fff;border:0;padding:12px 18px;font-weight:700;cursor:pointer}form{margin:20px 0}</style>
+<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>به‌روزرسانی</title><link rel="stylesheet" href="ui.css?v=1.0.5"><style>body{padding:24px!important}main{max-width:760px;margin:6vh auto;background:#fff;border:1px solid #e4eaf2;border-radius:22px;padding:clamp(20px,5vw,36px);box-shadow:0 12px 32px #20355714}p{color:#66758b}button{background:#315eea;color:#fff;border:0;padding:12px 18px;font-weight:700;cursor:pointer}form{margin:20px 0}</style>
 </head><body><main>
 <h1>به‌روزرسانی برنامه</h1><?php if($done!==''):?><p>نسخهٔ <?=htmlspecialchars($done,ENT_QUOTES,'UTF-8')?> نصب شد.</p><?php endif;?>
 <?php if($error!==''):?><p role="alert"><?=htmlspecialchars($error,ENT_QUOTES,'UTF-8')?></p><?php endif;?>

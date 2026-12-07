@@ -52,6 +52,11 @@ final class Security
     public function allowOtpRequest(string $identity, int $limit = 3, int $window = 300): bool
     {
         $path = rtrim($this->folder, '/\\') . '/rate_' . hash('sha256', strtolower(trim($identity))) . '.json';
+        if (random_int(1, 100) === 1) {
+            foreach (glob(rtrim($this->folder, '/\\') . '/rate_*.json') ?: [] as $old) {
+                if (is_file($old) && time() - (int)@filemtime($old) > 86400) @unlink($old);
+            }
+        }
         $fp = @fopen($path, 'c+');
         if (!$fp || !flock($fp, LOCK_EX)) { if ($fp) fclose($fp); return false; }
         try {
