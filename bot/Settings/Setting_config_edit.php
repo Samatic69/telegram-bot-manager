@@ -225,7 +225,7 @@ $serverFooter = include __DIR__ . '/Footer.php';
         }
         .form-text.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
     </style>
-  <link rel="stylesheet" href="ui.css?v=1.0.4">
+  <link rel="stylesheet" href="ui.css?v=1.0.5">
 </head>
 <body>
 <div class="container">

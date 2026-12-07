@@ -242,6 +242,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         $chatId = (int)($user['id'] ?? 0);
+        $rateIdentity = 'ip:' . Security::clientIp() . '|user:' . $chatId;
+        if (!$security->allowOtpRequest($rateIdentity, 3, 300)) {
+            $_SESSION['flash_error'] = '⏱ درخواست کد برای این حساب از حد مجاز گذشته است؛ چند دقیقه دیگر دوباره تلاش کنید.';
+            header('Location: ?t=' . time()); exit;
+        }
         if ($chatId <= 0) {
             $_SESSION['flash_error'] = "❌ شناسه کاربر معتبر نیست.";
             header("Location: ?t=" . time()); exit;
@@ -354,7 +359,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     button:disabled{opacity:.5;cursor:not-allowed}
     .hint{font-size:.8rem;color:#6b7280;margin-top:10px}
   </style>
-  <link rel="stylesheet" href="ui.css?v=1.0.4">
+  <link rel="stylesheet" href="ui.css?v=1.0.5">
 </head>
 <body>
   <div class="card">

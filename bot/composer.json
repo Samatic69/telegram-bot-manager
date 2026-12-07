@@ -1,1 +1,1 @@
-{"name":"samatic69/telegram-bot-manager","type":"project","require":{"php":"^8.3","nutgram/nutgram":"^4.0","ext-curl":"*","ext-mbstring":"*","ext-pdo_sqlite":"*","ext-fileinfo":"*"},"config":{"allow-plugins":false,"sort-packages":true}}
+{"name":"samatic69/telegram-bot-manager","type":"project","require":{"php":"^8.2","nutgram/nutgram":"^4.0","ext-curl":"*","ext-mbstring":"*","ext-pdo_sqlite":"*","ext-fileinfo":"*"},"config":{"allow-plugins":false,"sort-packages":true}}

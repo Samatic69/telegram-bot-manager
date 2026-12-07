@@ -48,6 +48,22 @@ final class Security
         return $code;
     }
 
+    /** Shared file-based rate limit across sessions and PHP requests. */
+    public function allowOtpRequest(string $identity, int $limit = 3, int $window = 300): bool
+    {
+        $path = rtrim($this->folder, '/\\') . '/rate_' . hash('sha256', strtolower(trim($identity))) . '.json';
+        $fp = @fopen($path, 'c+');
+        if (!$fp || !flock($fp, LOCK_EX)) { if ($fp) fclose($fp); return false; }
+        try {
+            rewind($fp); $row = json_decode(stream_get_contents($fp) ?: 'null', true);
+            if (!is_array($row) || time() - (int)($row['start'] ?? 0) >= $window) $row = ['start'=>time(),'count'=>0];
+            if ((int)$row['count'] >= $limit) return false;
+            $row['count'] = (int)$row['count'] + 1;
+            rewind($fp); ftruncate($fp, 0); fwrite($fp, json_encode($row, JSON_THROW_ON_ERROR)); fflush($fp);
+            return true;
+        } finally { flock($fp, LOCK_UN); fclose($fp); }
+    }
+
     /** Store only a one-way hash; exclusive lock prevents concurrent overwrite. */
     public function storeOtp(string $key, string $code): void
     {

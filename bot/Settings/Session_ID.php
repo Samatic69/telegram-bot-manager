@@ -135,7 +135,7 @@ if ($user) {
             .item { flex:1 1 220px; background:#0b1220; border:1px solid #1f2937; padding:12px; border-radius:10px; }
             code { background:#0b1220; padding:2px 6px; border-radius:6px; }
         </style>
-      <link rel="stylesheet" href="ui.css?v=1.0.4">
+      <link rel="stylesheet" href="ui.css?v=1.0.5">
 </head>
     <body>
         <div class="card">
@@ -190,7 +190,7 @@ header('Content-Type: text/html; charset=utf-8');
         .muted { color:#94a3b8; font-size:14px; }
         code { background:#0b1220; padding:2px 6px; border-radius:6px; }
     </style>
-  <link rel="stylesheet" href="ui.css?v=1.0.4">
+  <link rel="stylesheet" href="ui.css?v=1.0.5">
 </head>
 <body>
     <div class="card">

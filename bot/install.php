@@ -28,7 +28,7 @@ if (!is_file($setup)) {
     if(file_put_contents($setup,"<?php return ".var_export($key,true).";")===false) exit('ساخت کلید نصب ناموفق بود.');
     chmod($setup,0600);
 }
-$checks=['PHP 8.3 یا بالاتر'=>PHP_VERSION_ID>=80300,'کتابخانه Nutgram'=>is_file($root.'/vendor/autoload.php'),'پوشه تنظیمات'=>is_writable($root.'/Settings')];
+$checks=['PHP 8.2 یا بالاتر'=>PHP_VERSION_ID>=80200,'کتابخانه Nutgram'=>is_file($root.'/vendor/autoload.php'),'پوشه تنظیمات'=>is_writable($root.'/Settings')];
 foreach(['pdo_sqlite','mbstring','curl','fileinfo'] as $ext) $checks[$ext]=extension_loaded($ext);
 $error='';
 function writeSetting(string $path,array $value): void {

@@ -402,7 +402,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     </style>
-  <link rel="stylesheet" href="ui.css?v=1.0.4">
+  <link rel="stylesheet" href="ui.css?v=1.0.5">
 </head>
 <body>
     <div class="container py-5">
