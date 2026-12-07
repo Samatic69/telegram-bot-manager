@@ -34,3 +34,9 @@ check($q->runOne($handler) && (int)$q->counts()['failed']===2);
 $q->retry('b'); $handler->fail=false;
 check($q->runOne($handler) && (int)$q->counts()['delivered']===3 && !$q->runOne($handler));
 check(count(array_filter($handler->seen,static fn($id)=>$id==='a'))===1);
+
+$bulk=[];
+for($i=0;$i<501;$i++) $bulk['bulk-'.$i]=['name'=>'bulk'];
+try { $q->addItems($bulk); throw new RuntimeException('Queue capacity was not enforced'); }
+catch (DomainException $e) { check(str_contains($e->getMessage(),'صف پردازش پر است')); }
+check((int)($q->counts()['waiting']??0)===0);

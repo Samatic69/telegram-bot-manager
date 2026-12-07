@@ -7,6 +7,7 @@ final class WorkQueue
     private string $dir;
     private const LEASE_SECONDS = 300;
     private const MAX_CRASH_RECOVERIES = 3;
+    private const MAX_ACTIVE_ITEMS = 500;
 
     public function __construct()
     {
@@ -29,9 +30,13 @@ final class WorkQueue
     {
         $this->db->beginTransaction();
         try {
+            $active = (int)$this->db->query("SELECT COUNT(*) FROM items WHERE state IN ('waiting','running')")->fetchColumn();
             $insert = $this->db->prepare("INSERT OR IGNORE INTO items(id,label,payload,state,changed,attempts) VALUES(?,?,?,'waiting',?,0)");
+            $added = 0;
             foreach ($items as $id => $item) {
                 $insert->execute([(string)$id, (string)($item['name'] ?? 'فایل'), json_encode($item, JSON_THROW_ON_ERROR), time()]);
+                $added += $insert->rowCount();
+                if ($active + $added > self::MAX_ACTIVE_ITEMS) throw new DomainException('صف پردازش پر است؛ کمی بعد دوباره ارسال کنید.');
             }
             $this->db->commit();
         } catch (Throwable $e) {
