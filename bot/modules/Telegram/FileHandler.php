@@ -123,76 +123,19 @@ final class TelegramFileHandler
         return $out;
     }
 
-    /**
-     * دریافت اطلاعات لینک (name/size/mime)
-     */
+    /** Build cheap link metadata without making a network request in the webhook. */
     private function getLinkInfo(string $url): ?array
     {
-        $resolve = RemoteUrlGuard::curlResolve($url);
-        if ($resolve === null) {
-            $this->logger->warning('getLinkInfo_rejected_url', ['url' => $this->safeUrlForLog($url)]);
+        $parts = parse_url($url);
+        if (!is_array($parts) || !in_array(strtolower((string)($parts['scheme'] ?? '')), ['http', 'https'], true)
+            || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])) {
             return null;
         }
-        $ch = curl_init($url);
-        if ($ch === false) {
-            $this->logger->error('getLinkInfo curl_init_failed', ['url' => $this->safeUrlForLog($url)]);
-            return null;
-        }
-
-        curl_setopt_array($ch, [
-            CURLOPT_NOBODY          => true,
-            CURLOPT_RETURNTRANSFER  => true,
-            CURLOPT_FOLLOWLOCATION  => false,
-            CURLOPT_RESOLVE         => $resolve,
-            CURLOPT_PROTOCOLS       => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_CONNECTTIMEOUT  => 10,
-            CURLOPT_TIMEOUT         => 15,
-        ]);
-
-        $resp   = curl_exec($ch);
-        $error  = curl_error($ch);
-        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE) ?: 0;
-        $size   = curl_getinfo($ch, CURLINFO_CONTENT_LENGTH_DOWNLOAD);
-        $mime   = curl_getinfo($ch, CURLINFO_CONTENT_TYPE) ?: 'application/octet-stream';
-
-        curl_close($ch);
-
-        if ($resp === false || $status < 200 || $status >= 300) {
-            $this->logger->warning('getLinkInfo head_failed', [
-                'url'   => $this->safeUrlForLog($url),
-                'error' => $error,
-                'status' => $status,
-            ]);
-            return null;
-        }
-
-        if ($status >= 400) {
-            $this->logger->warning('getLinkInfo bad_status', [
-                'url'    => $this->safeUrlForLog($url),
-                'status' => $status,
-            ]);
-            $size = 0;
-        }
-
-        if (!is_numeric($size) || (float)$size < 0) {
-            $size = 0;
-        } else {
-            $size = (int)$size;
-        }
-
-        $path = parse_url($url, PHP_URL_PATH) ?: '';
-        $base = basename($path);
-        if ($base === '' || $base === '/' || $base === '.') {
-            $base = 'link_' . date('Ymd_His');
-        }
-
-        return [
-            'name' => $base,
-            'size' => $size,
-            'mime' => $mime,
-            'url'  => $url,
-            'dims' => null,
-        ];
+        $path = (string)($parts['path'] ?? '');
+        $name = basename($path);
+        if ($name === '' || $name === '/' || $name === '.') $name = 'link_' . date('Ymd_His') . '.bin';
+        $name = preg_replace('/[^A-Za-z0-9._ -]/u', '_', $name) ?: 'download.bin';
+        return ['name'=>$name, 'size'=>0, 'mime'=>'application/octet-stream', 'url'=>$url, 'dims'=>null];
     }
 
     private function safeUrlForLog(string $url): string
