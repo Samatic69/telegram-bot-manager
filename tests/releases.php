@@ -8,13 +8,16 @@ function check(bool $condition, string $message): void
     if (!$condition) throw new RuntimeException($message);
 }
 
-$asset = static fn(int $id, string $name, string $digest = 'sha256:' . str_repeat('a', 64)): array => [
-    'id' => $id,
-    'name' => $name,
-    'size' => 1024,
-    'digest' => $digest,
-    'browser_download_url' => 'https://github.com/Samatic69/telegram-bot-manager/releases/download/v1.2.0/' . $name,
-];
+$asset = static function (int $id, string $name, ?string $digest = null): array {
+    $digest ??= 'sha256:' . str_repeat('a', 64);
+    return [
+        'id' => $id,
+        'name' => $name,
+        'size' => 1024,
+        'digest' => $digest,
+        'browser_download_url' => 'https://github.com/Samatic69/telegram-bot-manager/releases/download/v1.2.0/' . $name,
+    ];
+};
 $rows = [
     ['id'=>1,'tag_name'=>'v1.2.0','name'=>'Telegram Bot Manager v1.2.0','draft'=>false,'prerelease'=>false,'published_at'=>'2026-12-01T00:00:00Z','assets'=>[$asset(11,'telegram-bot-manager-nutgram.zip')]],
     ['id'=>2,'tag_name'=>'v1.3.0-rc.1','name'=>'Telegram Bot Manager v1.3.0-rc.1','draft'=>false,'prerelease'=>true,'published_at'=>'2026-12-02T00:00:00Z','assets'=>[$asset(12,'telegram-bot-manager-nutgram.zip')]],
@@ -29,4 +32,4 @@ check($stable[0]['version'] === '1.2.0' && $stable[1]['version'] === '1.1.0', 'C
 $all = GitHubRelease::filterInstallable($rows,'Samatic69/telegram-bot-manager','telegram-bot-manager-nutgram.zip',true);
 check(count($all) === 3 && $all[0]['version'] === '1.3.0-rc.1', 'Preview catalog must include valid prereleases.');
 
-echo "Release catalog checks passed.\n";
+echo "Release catalog checks passed.\\n";
