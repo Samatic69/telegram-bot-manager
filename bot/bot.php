@@ -65,8 +65,10 @@ try {
     echo json_encode(['ok'=>true]);
     if (function_exists('fastcgi_finish_request')) {
         fastcgi_finish_request();
-        try { processBatch(8, 3); } catch (Throwable $e) { error_log('post-webhook queue runner failed: ' . get_class($e)); }
+    } elseif (function_exists('litespeed_finish_request')) {
+        litespeed_finish_request();
     }
+    try { processBatch(8, 3); } catch (Throwable $e) { error_log('post-webhook queue runner failed: ' . get_class($e)); }
 } catch (Throwable $e) {
     $logger = $logger ?? new Logger(['log'=>['log_file'=>'yes', 'log_file_name'=>'emergency.log', 'log_type'=>'advanced', 'timezone'=>'Asia/Tehran']]);
     $logger->error('Top-level error', ['error'=>$e->getMessage(), 'trace'=>$e->getTraceAsString()]);
