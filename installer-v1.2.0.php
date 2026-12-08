@@ -82,7 +82,7 @@ function curlGetJson(string $url): array
     return $data;
 }
 
-function downloadArchive(string $url, string $destination): void
+function downloadArchive(string $url, string $destination, bool $manifest = false): void
 {
     $parts = parse_url($url);
     if (!is_array($parts)
@@ -94,6 +94,7 @@ function downloadArchive(string $url, string $destination): void
 
     $file = fopen($destination, 'wb');
     if ($file === false) throw new RuntimeException('ساخت فایل موقت ممکن نشد؛ فضای دیسک و دسترسی پوشهٔ موقت را بررسی کنید.');
+    $limit = $manifest ? 65536 : MAX_ARCHIVE_BYTES;
     $downloadedTooLarge = false;
     $ch = curl_init($url);
     if ($ch === false) {
@@ -110,8 +111,8 @@ function downloadArchive(string $url, string $destination): void
         CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS,
         CURLOPT_USERAGENT => 'Telegram-Bot-Manager-Installer/1.0',
         CURLOPT_NOPROGRESS => false,
-        CURLOPT_XFERINFOFUNCTION => static function ($handle, float $downloadTotal, float $downloadNow) use (&$downloadedTooLarge): int {
-            if ($downloadNow > MAX_ARCHIVE_BYTES || $downloadTotal > MAX_ARCHIVE_BYTES) {
+        CURLOPT_XFERINFOFUNCTION => static function ($handle, float $downloadTotal, float $downloadNow) use (&$downloadedTooLarge, $limit): int {
+            if ($downloadNow > $limit || $downloadTotal > $limit) {
                 $downloadedTooLarge = true;
                 return 1;
             }
@@ -138,7 +139,7 @@ function downloadArchive(string $url, string $destination): void
     }
     $size = filesize($destination);
     $signature = file_get_contents($destination, false, null, 0, 4);
-    if (!is_int($size) || $size < 4 || $size > MAX_ARCHIVE_BYTES || $signature !== "PK\x03\x04") {
+    if (!is_int($size) || $size < 4 || $size > $limit || (!$manifest && $signature !== "PK\x03\x04")) {
         @unlink($destination);
         throw new RuntimeException('فایل دریافتی بستهٔ ZIP معتبر نیست؛ ممکن است هاست پاسخ گیت‌هاب را مسدود یا جایگزین کرده باشد.');
     }
@@ -252,7 +253,23 @@ function installSelected(int $id, string $digest): never
     if ($archive === false) throw new RuntimeException('هاست نتوانست فایل موقت بسازد؛ فضای دیسک و پوشهٔ Temp را بررسی کنید.');
     $stage = __DIR__ . DIRECTORY_SEPARATOR . '.tbm-stage-' . bin2hex(random_bytes(8));
     try {
+        foreach ($release['assets'] as $entry) {
+            if (($entry['name'] ?? '') !== 'release-manifest.json') continue;
+            downloadArchive($entry['browser_download_url'], $archive, true);
+            $metadata = json_decode((string)file_get_contents($archive), true);
+            if (($metadata['schema_version'] ?? 0) !== 1 || ($metadata['repository'] ?? '') !== 'Samatic69/telegram-bot-manager'
+                || ($metadata['release_tag'] ?? '') !== $version || ($metadata['package']['name'] ?? '') !== EXPECTED_ASSET
+                || ($metadata['package']['size_bytes'] ?? 0) !== $asset['size']
+                || 'sha256:' . ($metadata['package']['sha256'] ?? '') !== $digest) throw new RuntimeException('مشخصات انتشار با بستهٔ انتخاب‌شده مطابقت ندارد.');
+            if (version_compare(PHP_VERSION, $metadata['requires']['php'], '<')) throw new RuntimeException('این نسخه به PHP ' . $metadata['requires']['php'] . ' یا بالاتر نیاز دارد.');
+            foreach ($metadata['requires']['extensions'] as $ext) {
+                if (!extension_loaded($ext)) throw new RuntimeException('افزونهٔ موردنیاز این نسخه روی هاست فعال نیست: ' . $ext);
+            }
+            break;
+        }
         downloadArchive($asset['browser_download_url'], $archive);
+        clearstatcache(true, $archive);
+        if (filesize($archive) !== $asset['size']) throw new RuntimeException('دریافت بسته ناقص بود. دوباره تلاش کنید.');
         $expectedDigest = (string) ($asset['digest'] ?? '');
         if (preg_match('/^sha256:([a-f0-9]{64})$/i', $expectedDigest, $matches)) {
             $actualDigest = hash_file('sha256', $archive);
