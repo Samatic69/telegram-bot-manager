@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "product_id": "telegram-bot-manager",
+  "repository": "Samatic69/telegram-bot-manager",
+  "package_asset": "telegram-bot-manager-nutgram.zip",
+  "minimum_php": "8.2.0",
+  "required_extensions": ["curl", "mbstring", "pdo_sqlite", "fileinfo", "zip"],
+  "tested_php": ["8.2", "8.3"],
+  "min_updater_version": "1.1.0"
+}

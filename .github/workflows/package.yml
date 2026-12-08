@@ -1,8 +1,21 @@
-name: Validate and build hosting ZIP
+name: Validate and build hosting release
 on:
   push:
     branches: [nutgram-hosting-release, audit/hardening-v1.0.4]
   workflow_dispatch:
+    inputs:
+      release_version:
+        description: "نسخه بدون v؛ برای نمونه 1.0.6-rc.1"
+        required: false
+        type: string
+      release_channel:
+        description: "کانال انتشار"
+        required: false
+        type: choice
+        options:
+          - preview
+          - stable
+        default: preview
 permissions:
   contents: write
 jobs:
@@ -19,13 +32,15 @@ jobs:
           php-version: ${{ matrix.php }}
           extensions: curl, mbstring, pdo_sqlite, fileinfo, zip
           tools: composer:v2
-      - run: find bot -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: find bot scripts tests -name '*.php' -print0 | xargs -0 -n1 php -l
       - working-directory: bot
-        run: composer update --no-dev --prefer-dist --no-interaction && composer check-platform-reqs
+        run: composer install --no-dev --prefer-dist --no-interaction && composer check-platform-reqs
       - working-directory: bot
         run: |
-          php -r 'require "vendor/autoload.php"; $bot = new SergiX44\Nutgram\Nutgram("12345:local"); $bot->setRunningMode(SergiX44\Nutgram\RunningMode\Webhook::class); $bot->onCallbackQuery(static function () {}); $bot->onMessage(static function () {});'
+          php -r 'require "vendor/autoload.php"; $bot = new SergiX44\\Nutgram\\Nutgram("12345:local"); $bot->setRunningMode(SergiX44\\Nutgram\\RunningMode\\Webhook::class); $bot->onCallbackQuery(static function () {}); $bot->onMessage(static function () {});'
           php ../tests/queue.php
+          php ../tests/releases.php
+          php ../tests/release_manifest.php
           rm -rf tmp/queue tmp/logs tmp/cache
   package:
     needs: compatibility
@@ -37,41 +52,64 @@ jobs:
           php-version: '8.3'
           extensions: curl, mbstring, pdo_sqlite, fileinfo, zip
           tools: composer:v2
-      - run: php -l hosting-installer.php && php -l installer-v1.0.0.php && php -l installer-v1.1.0.php
+      - run: php -l hosting-installer.php && php -l installer-v1.0.0.php && php -l installer-v1.1.0.php && php -l scripts/ReleaseManifest.php && php -l scripts/build-release-manifest.php
       - working-directory: bot
-        run: composer update --lock --no-install --no-dev --no-interaction && composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader && composer check-platform-reqs
+        run: composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader && composer check-platform-reqs
       - working-directory: bot
         run: |
-          php -r 'require "vendor/autoload.php"; $bot = new SergiX44\Nutgram\Nutgram("12345:local"); $bot->setRunningMode(SergiX44\Nutgram\RunningMode\Webhook::class); $bot->onCallbackQuery(static function () {}); $bot->onMessage(static function () {});'
+          php -r 'require "vendor/autoload.php"; $bot = new SergiX44\\Nutgram\\Nutgram("12345:local"); $bot->setRunningMode(SergiX44\\Nutgram\\RunningMode\\Webhook::class); $bot->onCallbackQuery(static function () {}); $bot->onMessage(static function () {});'
           php ../tests/queue.php
+          php ../tests/releases.php
+          php ../tests/release_manifest.php
           rm -rf tmp/queue tmp/logs tmp/cache
       - run: zip -qr telegram-bot-manager-nutgram.zip bot -x '*/.git/*'
+      - name: Generate release manifest
+        env:
+          RELEASE_VERSION_INPUT: ${{ inputs.release_version }}
+          RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          if [ -n "$RELEASE_VERSION_INPUT" ]; then
+            export RELEASE_VERSION="$RELEASE_VERSION_INPUT"
+            export RELEASE_CHANNEL="$RELEASE_CHANNEL_INPUT"
+            export RELEASE_TAG="v$RELEASE_VERSION_INPUT"
+            if [ "$RELEASE_CHANNEL_INPUT" = "stable" ] && [ "$GITHUB_REF_NAME" != "nutgram-hosting-release" ]; then
+              echo "Stable releases may only be published from nutgram-hosting-release."
+              exit 1
+            fi
+          else
+            export RELEASE_VERSION="$(cat bot/VERSION)"
+            export RELEASE_CHANNEL="snapshot"
+            export RELEASE_TAG="snapshot-${GITHUB_SHA:0:8}"
+          fi
+          php scripts/build-release-manifest.php
       - uses: actions/upload-artifact@v4
         with:
           name: hosting-release
           path: |
             telegram-bot-manager-nutgram.zip
+            release-manifest.json
             installer-v1.0.0.php
             installer-v1.1.0.php
-      - name: Publish hosting release
-        if: github.ref == 'refs/heads/nutgram-hosting-release'
+      - name: Ensure the release tag is unused
+        if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+        env:
+          RELEASE_VERSION_INPUT: ${{ inputs.release_version }}
+        run: |
+          code="$(curl -sS -o /dev/null -w '%{http_code}' "https://api.github.com/repos/Samatic69/telegram-bot-manager/releases/tags/v$RELEASE_VERSION_INPUT")"
+          if [ "$code" = "200" ]; then
+            echo "That release tag already exists; choose a new version."
+            exit 1
+          fi
+      - name: Publish version release
+        if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: hosting-${{ github.sha }}
-          name: Telegram Bot Manager v1.0.5 — Shared Hosting
-          make_latest: true
+          tag_name: v${{ inputs.release_version }}
+          target_commitish: ${{ github.sha }}
+          name: Telegram Bot Manager v${{ inputs.release_version }} — Shared Hosting
+          prerelease: ${{ inputs.release_channel == 'preview' }}
+          make_latest: ${{ inputs.release_channel == 'stable' }}
           files: |
             telegram-bot-manager-nutgram.zip
-            installer-v1.0.0.php
-      - name: Publish hosting test prerelease
-        if: github.ref == 'refs/heads/audit/hardening-v1.0.4'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.5-rc.1
-          target_commitish: audit/hardening-v1.0.4
-          name: Telegram Bot Manager v1.0.5-rc.1 — Shared Hosting Test
-          prerelease: true
-          make_latest: false
-          files: |
-            telegram-bot-manager-nutgram.zip
-            installer-v1.1.0.php
+            release-manifest.json
