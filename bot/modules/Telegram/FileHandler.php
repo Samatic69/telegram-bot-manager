@@ -65,11 +65,6 @@ final class TelegramFileHandler
         $text = (string)($msg['text'] ?? $msg['caption'] ?? '');
         $urls = $this->extractUrlsFromText($text);
 
-        // آلبوم
-        if (isset($msg['media_group_id'])) {
-            $this->handleMediaGroup($msg, $uid, $urls);
-            return;
-        }
 
         // مدیای تکی
         $info = $this->extractFileInfo($msg);
@@ -297,19 +292,17 @@ final class TelegramFileHandler
         }
 
         $srcMid = (int)($msg['message_id'] ?? 0);
-        $jobId  = md5("tg|{$uid}|{$name}|" . ($srcMid ?: uniqid('', true)));
+        $jobId  = md5("tg|{$uid}|{$fileId}|" . ($srcMid ?: uniqid('', true)));
 
-        $textPreview = "📥 فایل دریافت شد و به‌ترتیب وارد صف پردازش شد.\n" .
+        $textPreview = "📥 فایل دریافت شد. برای شروع دانلود، تأیید کنید.\n" .
             "🪪 نام فایل: " . MessageTheme::esc($name) . "\n" .
             "📦 حجم: " . MessageTheme::esc(MessageTheme::sizeMB($size)) . "\n" .
             "🧩 نوع: " . MessageTheme::esc($mime) .
             ($dims ? "\n📐 ابعاد: " . MessageTheme::esc((string)$dims) : '');
 
-        $sent = $this->messenger->sendMessage($uid, $textPreview);
-        $confirmMid = (int)($sent['result']['message_id'] ?? 0);
 
         $jobData = [
-            'status'             => 'queued',
+            'status'             => 'pending_confirm',
             'name'               => $name,
             'size'               => $size,
             'mime'               => $mime,
@@ -318,14 +311,16 @@ final class TelegramFileHandler
 
             'src_chat_id'        => $uid,
             'src_message_id'     => $srcMid,
-            'confirm_message_id' => $confirmMid,
+            'confirm_message_id' => 0,
 
             'file_id'            => $fileId,
             'ts'                 => date('Y-m-d H:i:s'),
         ];
-        $this->enqueueAutomatically($jobId, $jobData);
+        $this->queue->put($jobId, $jobData);
+        $sent = $this->messenger->sendMessage($uid, $textPreview, ['reply_markup' => MessageTheme::confirmKeyboard($jobId)]);
+        $confirmMid = (int)($sent['result']['message_id'] ?? 0);
 
-        $this->logger->info('file_auto_queued', [
+        $this->logger->info('file_awaiting_confirmation', [
             'saved_name'   => $name,
             'job'          => $jobId,
             'size'         => $size,
