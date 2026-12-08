@@ -37,7 +37,7 @@ jobs:
           php-version: '8.3'
           extensions: curl, mbstring, pdo_sqlite, fileinfo, zip
           tools: composer:v2
-      - run: php -l hosting-installer.php && php -l installer-v1.0.0.php
+      - run: php -l hosting-installer.php && php -l installer-v1.0.0.php && php -l installer-v1.1.0.php
       - working-directory: bot
         run: composer update --lock --no-install --no-dev --no-interaction && composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader && composer check-platform-reqs
       - working-directory: bot
@@ -52,6 +52,7 @@ jobs:
           path: |
             telegram-bot-manager-nutgram.zip
             installer-v1.0.0.php
+            installer-v1.1.0.php
       - name: Publish hosting release
         if: github.ref == 'refs/heads/nutgram-hosting-release'
         uses: softprops/action-gh-release@v2
@@ -62,3 +63,15 @@ jobs:
           files: |
             telegram-bot-manager-nutgram.zip
             installer-v1.0.0.php
+      - name: Publish hosting test prerelease
+        if: github.ref == 'refs/heads/audit/hardening-v1.0.4'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.5-rc.1
+          target_commitish: audit/hardening-v1.0.4
+          name: Telegram Bot Manager v1.0.5-rc.1 — Shared Hosting Test
+          prerelease: true
+          make_latest: false
+          files: |
+            telegram-bot-manager-nutgram.zip
+            installer-v1.1.0.php
