@@ -1,6 +1,2 @@
 Options -Indexes -ExecCGI
 Require all denied
-<FilesMatch "^[a-f0-9]{32}\.bin$">
-Require all granted
-ForceType application/octet-stream
-</FilesMatch>
