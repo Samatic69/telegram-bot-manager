@@ -53,7 +53,9 @@ try {
                     $callbacks->handle($cb);
                     return;
                 }
-                $queue->addItems($callbacks->approvedItems($cb));
+                $items = $callbacks->approvedItems($cb);
+                if ($queue->hasAny(array_keys($items))) throw new DomainException('این درخواست قبلاً ثبت شده است.');
+                $queue->addItems($items);
                 $notice='در صف پردازش ثبت شد';
             } catch (DomainException $e) { $notice=$e->getMessage(); } finally { fclose($lock); }
             $bot->answerCallbackQuery(callback_query_id: $cb['id'], text: $notice);
@@ -68,7 +70,7 @@ try {
     } elseif (function_exists('litespeed_finish_request')) {
         litespeed_finish_request();
     }
-    try { processBatch(8, 3); } catch (Throwable $e) { error_log('post-webhook queue runner failed: ' . get_class($e)); }
+    try { processBatch(8, 40); } catch (Throwable $e) { error_log('post-webhook queue runner failed: ' . get_class($e)); }
 } catch (Throwable $e) {
     $logger = $logger ?? new Logger(['log'=>['log_file'=>'yes', 'log_file_name'=>'emergency.log', 'log_type'=>'advanced', 'timezone'=>'Asia/Tehran']]);
     $logger->error('Top-level error', ['error'=>$e->getMessage(), 'trace'=>$e->getTraceAsString()]);

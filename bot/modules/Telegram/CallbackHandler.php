@@ -262,7 +262,6 @@ final class CallbackHandler
             'public_url' => $url,
             'size' => $bytes,
         ]);
-        $this->queue->put($jobId, $job);
         $text = MessageTheme::downloadDone(
             (string)($job['name'] ?? 'file'),
             MessageTheme::sizeMB($bytes),
@@ -276,6 +275,7 @@ final class CallbackHandler
             'disable_web_page_preview' => true,
         ]);
         $this->requireDelivery($response);
+        $this->queue->put($jobId, $job);
     }
 
     /** Snapshot owner-checked input while the confirmation is still valid. */
@@ -347,7 +347,7 @@ final class CallbackHandler
             } else {
                 $ok=$downloader->downloadTo((string)$job['file_id'],$part,$max);
             }
-            if (!$ok || !rename($part,$path)) throw new DomainException('دریافت یا ذخیره فایل ناموفق بود. اتصال و فضای هاست را بررسی کنید.');
+            if (!$ok || !rename($part,$path)) throw new UnexpectedValueException('دریافت یا ذخیره فایل ناموفق بود. اتصال و فضای هاست را بررسی کنید.');
         }
         $this->completeDownload($id,$job,$chat,$mid,$name,(int)filesize($path));
         return 'delivered';
@@ -356,7 +356,7 @@ final class CallbackHandler
     private function requireDelivery(array $response): void
     {
         if (empty($response['ok']) && !str_contains((string)($response['description']??''),'message is not modified')) {
-            throw new DomainException('تلگرام تحویل لینک را تأیید نکرد. دوباره تلاش کنید.');
+            throw new UnexpectedValueException('تلگرام تحویل لینک را تأیید نکرد. دوباره تلاش کنید.');
         }
     }
 

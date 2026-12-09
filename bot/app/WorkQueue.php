@@ -30,7 +30,7 @@ final class WorkQueue
     {
         $this->db->beginTransaction();
         try {
-            $active = (int)$this->db->query("SELECT COUNT(*) FROM items WHERE state IN ('waiting','running')")->fetchColumn();
+            $active = (int)$this->db->query("SELECT COUNT(*) FROM items WHERE state IN ('waiting','running','retry_wait')")->fetchColumn();
             $insert = $this->db->prepare("INSERT OR IGNORE INTO items(id,label,payload,state,changed,attempts) VALUES(?,?,?,'waiting',?,0)");
             $added = 0;
             foreach ($items as $id => $item) {
@@ -103,9 +103,10 @@ final class WorkQueue
         try {
             if (!flock($lock, LOCK_EX | LOCK_NB)) return false;
             $this->migrate($handler);
-            $row = $this->db->query("SELECT id,payload,state,changed,attempts FROM items WHERE state IN ('waiting','running') ORDER BY rowid LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            $row = $this->db->query("SELECT id,payload,state,changed,attempts FROM items WHERE state IN ('waiting','running','retry_wait') ORDER BY rowid LIMIT 1")->fetch(PDO::FETCH_ASSOC);
             if (!$row) return false;
             $now = time();
+            if ($row['state'] === 'retry_wait' && $now < (int)$row['changed']) return false;
             if ($row['state'] === 'running' && $now - (int)$row['changed'] < self::LEASE_SECONDS) return false;
             $id = (string)$row['id'];
             $attempts = (int)$row['attempts'];
@@ -123,7 +124,12 @@ final class WorkQueue
                 $result = $handler->deliverItem($id, json_decode((string)$row['payload'], true, 512, JSON_THROW_ON_ERROR), $save);
                 $this->db->prepare('UPDATE items SET state=?,error=?,changed=? WHERE id=?')->execute([$result, '', time(), $id]);
             } catch (Throwable $e) {
-                $message = $e instanceof DomainException ? $e->getMessage() : 'خطای داخلی پردازش؛ گزارش خطا را بررسی کنید.';
+                if ($e instanceof UnexpectedValueException && $attempts + 1 < self::MAX_CRASH_RECOVERIES) {
+                    $this->db->prepare("UPDATE items SET state='retry_wait',error=?,changed=? WHERE id=?")
+                        ->execute([$e->getMessage(), time() + 15 * ($attempts + 1), $id]);
+                    return true;
+                }
+                $message = $e instanceof DomainException || $e instanceof UnexpectedValueException ? $e->getMessage() : 'خطای داخلی پردازش؛ گزارش خطا را بررسی کنید.';
                 error_log('queue '.$id.' '.get_class($e));
                 $this->db->prepare("UPDATE items SET state='failed',error=?,changed=? WHERE id=?")->execute([$message, time(), $id]);
             }

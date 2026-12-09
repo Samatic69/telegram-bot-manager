@@ -215,15 +215,13 @@ final class TelegramFileHandler
         $jobId  = md5("link|{$uid}|{$url}|" . ($srcMid ?: uniqid('', true)));
 
         $sizeLabel = $size > 0 ? MessageTheme::sizeMB($size) : 'نامشخص';
-        $text = "📥 لینک دریافت شد و به‌ترتیب وارد صف پردازش شد.\n" .
+        $text = "📥 لینک دریافت شد. برای شروع پردازش تأیید کنید.\n" .
             "🪪 نام فایل: " . MessageTheme::esc($name) . "\n" .
             "📦 حجم: " . MessageTheme::esc($sizeLabel) . "\n" .
             "🧩 نوع: " . MessageTheme::esc($mime);
-        $sent = $this->messenger->sendMessage($uid, $text);
-        $confirmMid = (int)($sent['result']['message_id'] ?? 0);
 
         $jobData = [
-            'status'             => 'queued',
+            'status'             => 'pending_confirm',
             'name'               => $name,
             'size'               => $size,
             'mime'               => $mime,
@@ -232,14 +230,16 @@ final class TelegramFileHandler
 
             'src_chat_id'        => $uid,
             'src_message_id'     => $srcMid,
-            'confirm_message_id' => $confirmMid,
+            'confirm_message_id' => 0,
 
             'url'                => $url,
             'ts'                 => date('Y-m-d H:i:s'),
         ];
-        $this->enqueueAutomatically($jobId, $jobData);
+        $this->queue->put($jobId, $jobData);
+        $sent = $this->messenger->sendMessage($uid, $text, ['reply_markup'=>MessageTheme::confirmKeyboard($jobId)]);
+        $confirmMid = (int)($sent['result']['message_id'] ?? 0);
 
-        $this->logger->info('link_auto_queued', [
+        $this->logger->info('link_awaiting_confirmation', [
             'job'          => $jobId,
             'url'          => $this->safeUrlForLog($url),
             'size'         => $size,

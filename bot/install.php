@@ -4,7 +4,7 @@ header('Cache-Control: no-store');
 ini_set('display_errors','0');
 if (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS']==='off') {http_response_code(400);exit('نصب را با HTTPS باز کنید.');}
 $root=__DIR__;
-$appVersion=trim((string)@file_get_contents($root.'/VERSION'));
+$appVersion=trim((string)@file_get_contents((is_file($root.'/RELEASE')?$root.'/RELEASE':$root.'/VERSION')));
 $appVersion=$appVersion!==''?$appVersion:'نامشخص';
 $scriptPath=str_replace('\\','/',(string)($_SERVER['SCRIPT_NAME']??''));
 $appPath=dirname($scriptPath);
@@ -72,12 +72,13 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     $config['telegram']=['API_KEY'=>$token,'webhook_secret'=>$secret,'webhook_url'=>$webhookUrl];
     $config['tmp']['web_base']=$url.'/tmp';
     $config['log']['size_file_pr']=$config['log']['size_file_tl'];
-    writeSetting($root.'/Settings/UserManager.php',['users'=>[['id'=>$id,'username'=>$user,'role'=>'owner','status'=>'active']]]);
-    writeSetting($configPath,$config);
-    writeSetting($root.'/tmp/setup-pending.php',['owner'=>$id,'nonce'=>bin2hex(random_bytes(24))]);
+    /* Save local configuration only after Telegram confirms this address. */
     tg($token,'setWebhook',['url'=>$webhookUrl,'secret_token'=>$secret,'allowed_updates'=>'["message","callback_query"]']);
     $hook=tg($token,'getWebhookInfo',[]);
     if(!hash_equals($webhookUrl,(string)($hook['url']??''))) throw new RuntimeException('وب‌هوک در تلگرام روی نشانی این نصب تأیید نشد. نشانی واردشده را بررسی و دوباره تلاش کنید.');
+    writeSetting($root.'/Settings/UserManager.php',['users'=>[['id'=>$id,'username'=>$user,'role'=>'owner','status'=>'active']]]);
+    writeSetting($configPath,$config);
+    writeSetting($root.'/tmp/setup-pending.php',['owner'=>$id,'nonce'=>bin2hex(random_bytes(24))]);
     header('Location: Settings/login.php');exit;
  }catch(Throwable $e){$error=$e instanceof RuntimeException && get_class($e)===RuntimeException?$e->getMessage():'راه‌اندازی انجام نشد. تنظیمات و دسترسی پوشه‌ها را بررسی کنید.';}
 }

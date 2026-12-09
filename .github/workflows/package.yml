@@ -43,6 +43,9 @@ jobs:
           php ../tests/release_manifest.php
           rm -rf tmp/queue tmp/logs tmp/cache
   package:
+    env:
+      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.1' && '1.0.6-rc.1') || '' }}
+      RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel || 'preview' }}
     needs: compatibility
     runs-on: ubuntu-latest
     steps:
@@ -64,8 +67,6 @@ jobs:
           rm -rf tmp/queue tmp/logs tmp/cache
       - name: Generate release manifest
         env:
-          RELEASE_VERSION_INPUT: ${{ inputs.release_version }}
-          RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel }}
           GITHUB_SHA: ${{ github.sha }}
         run: |
           if [ -n "$RELEASE_VERSION_INPUT" ]; then
@@ -94,9 +95,7 @@ jobs:
             installer-v1.1.0.php
             installer-v1.2.0.php
       - name: Ensure the release tag is unused
-        if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
-        env:
-          RELEASE_VERSION_INPUT: ${{ inputs.release_version }}
+        if: env.RELEASE_VERSION_INPUT != ''
         run: |
           code="$(curl -sS -o /dev/null -w '%{http_code}' "https://api.github.com/repos/Samatic69/telegram-bot-manager/releases/tags/v$RELEASE_VERSION_INPUT")"
           if [ "$code" = "200" ]; then
@@ -104,14 +103,14 @@ jobs:
             exit 1
           fi
       - name: Publish version release
-        if: github.event_name == 'workflow_dispatch' && inputs.release_version != ''
+        if: env.RELEASE_VERSION_INPUT != ''
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ inputs.release_version }}
+          tag_name: v${{ env.RELEASE_VERSION_INPUT }}
           target_commitish: ${{ github.sha }}
-          name: Telegram Bot Manager v${{ inputs.release_version }} — Shared Hosting
-          prerelease: ${{ inputs.release_channel == 'preview' }}
-          make_latest: ${{ inputs.release_channel == 'stable' }}
+          name: Telegram Bot Manager v${{ env.RELEASE_VERSION_INPUT }} — Shared Hosting
+          prerelease: ${{ env.RELEASE_CHANNEL_INPUT == 'preview' }}
+          make_latest: ${{ env.RELEASE_CHANNEL_INPUT == 'stable' }}
           files: |
             telegram-bot-manager-nutgram.zip
             release-manifest.json

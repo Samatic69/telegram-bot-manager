@@ -380,7 +380,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <input type="hidden" name="step" value="request">
         <input name="username" placeholder="نام کاربری" autocomplete="username" required>
         <button type="submit">ارسال کد</button>
-        <div class="hint">OTP مسیر: <b>../tmp/otp</b></div>
+        <div class="hint">کد را از گفت‌وگوی خصوصی ربات دریافت کنید.</div>
       </form>
     <?php else: ?>
       <form method="post">

@@ -9,6 +9,7 @@ final class CallbackHandler {
     public function deliverItem(string $id,array $item,callable $save): string {
         $this->seen[]=$id;
         if ($id==='b' && $this->fail) throw new DomainException('temporary delivery failure');
+        if ($id==='temporary' && $this->fail) throw new UnexpectedValueException('temporary transport failure');
         return 'delivered';
     }
 }
@@ -40,3 +41,12 @@ for($i=0;$i<501;$i++) $bulk['bulk-'.$i]=['name'=>'bulk'];
 try { $q->addItems($bulk); throw new RuntimeException('Queue capacity was not enforced'); }
 catch (DomainException $e) { check(str_contains($e->getMessage(),'صف پردازش پر است')); }
 check((int)($q->counts()['waiting']??0)===0);
+
+$q->addItems(['temporary'=>['name'=>'retry'], 'next'=>['name'=>'next']]);
+$handler->fail=true;
+check($q->runOne($handler) && (int)$q->counts()['retry_wait']===1);
+check(!$q->runOne($handler));
+$db->exec("UPDATE items SET changed=0 WHERE id='temporary'");
+$handler->fail=false;
+check($q->runOne($handler) && $q->runOne($handler));
+check(array_slice($handler->seen,-3)===['temporary','temporary','next']);

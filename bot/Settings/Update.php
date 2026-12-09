@@ -9,7 +9,7 @@ require_once $root . '/app/GitHubRelease.php';
 $_SESSION['update_csrf'] ??= bin2hex(random_bytes(24));
 $error = '';
 $version = '';
-$currentVersion = trim((string) @file_get_contents($root . '/VERSION'));
+$currentVersion = trim((string) @file_get_contents((is_file($root.'/RELEASE') ? $root.'/RELEASE' : $root.'/VERSION')));
 $currentVersion = $currentVersion !== '' ? $currentVersion : 'نامشخص';
 $client = new GitHubRelease();
 $releases = [];
@@ -34,6 +34,7 @@ function installReleasePackage(string $root, GitHubRelease $client, int $release
     if ($archive === false) { flock($lock, LOCK_UN); fclose($lock); throw new RuntimeException('ساخت فایل موقت بسته ناموفق بود.'); }
     $stage = $root . '-stage-' . bin2hex(random_bytes(6));
     $backup = $root . '-backup-' . bin2hex(random_bytes(6));
+    $rollbackOk = true;
     $copied = [];
     $saved = [];
     $zip = null;
@@ -65,6 +66,10 @@ function installReleasePackage(string $root, GitHubRelease $client, int $release
         $zip = null;
         $source = $stage . '/bot';
         if (!is_file($source . '/install.php') || !is_file($source . '/VERSION')) throw new RuntimeException('ساختار بستهٔ انتشار معتبر نیست.');
+        $base = trim((string)file_get_contents($source.'/VERSION'));
+        if ($base !== explode('-', $version, 2)[0]) throw new RuntimeException('نسخهٔ بسته با انتشار همخوان نیست.');
+        if (is_file($source.'/RELEASE') && trim((string)file_get_contents($source.'/RELEASE')) !== $version) throw new RuntimeException('شناسهٔ انتشار متفاوت است.');
+        if (file_put_contents($source.'/RELEASE', $version.PHP_EOL) === false) throw new RuntimeException('ثبت شمارهٔ انتشار ممکن نشد.');
         $preserve = ['Settings/config.php', 'Settings/Dashboard_config.php', 'Settings/UserManager.php', 'Settings/.htaccess'];
         $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
         foreach ($iterator as $item) {
@@ -83,19 +88,21 @@ function installReleasePackage(string $root, GitHubRelease $client, int $release
             if (!is_dir(dirname($target)) && !mkdir(dirname($target), 0750, true)) throw new RuntimeException('ساخت مسیر نسخهٔ جدید ناموفق بود.');
             if (!copy($item->getPathname(), $target)) throw new RuntimeException('جایگزینی یکی از فایل‌ها ناموفق بود.');
         }
-        $installedVersion = trim((string) @file_get_contents($root . '/VERSION'));
+        $installedVersion = trim((string) @file_get_contents($root . '/RELEASE'));
         if ($installedVersion !== $version) throw new RuntimeException('پس از جایگزینی، شمارهٔ نسخه با نسخهٔ انتخاب‌شده برابر نیست؛ تغییرات بازگردانده شد.');
         return $version;
     } catch (Throwable $e) {
         foreach (array_reverse($copied) as $relative) {
             $target = $root . '/' . $relative;
-            if (isset($saved[$relative])) @copy($saved[$relative], $target); else @unlink($target);
+            $ok = isset($saved[$relative]) ? @copy($saved[$relative], $target) : (!file_exists($target) || @unlink($target));
+            if (!$ok) $rollbackOk = false;
         }
+        if (!$rollbackOk) throw new RuntimeException("بازیابی ناقص است. پوشهٔ پشتیبان حفظ شد: ".basename($backup), 0, $e);
         throw $e;
     } finally {
         if ($zip instanceof ZipArchive) @$zip->close();
         if (is_file($archive)) @unlink($archive);
-        foreach ([$stage, $backup] as $directory) {
+        foreach (($rollbackOk ? [$stage, $backup] : [$stage]) as $directory) {
             if (is_dir($directory)) {
                 $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
                 foreach ($iterator as $item) $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
