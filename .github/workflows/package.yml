@@ -38,6 +38,7 @@ jobs:
       - working-directory: bot
         run: |
           php -r 'require "vendor/autoload.php"; $bot = new SergiX44\Nutgram\Nutgram("12345:local"); $bot->setRunningMode(SergiX44\Nutgram\RunningMode\Webhook::class); $bot->onCallbackQuery(static function () {}); $bot->onMessage(static function () {});'
+          php ../tests/mobile-installer.php
           php ../tests/queue.php
           php ../tests/releases.php
           php ../tests/release_manifest.php
@@ -55,7 +56,7 @@ jobs:
           php-version: '8.3'
           extensions: curl, mbstring, pdo_sqlite, fileinfo, zip
           tools: composer:v2
-      - run: php -l installer-v1.2.0.php && php -l hosting-installer.php && php -l installer-v1.0.0.php && php -l installer-v1.1.0.php && php -l scripts/ReleaseManifest.php && php -l scripts/build-release-manifest.php
+      - run: php -l installer-v1.3.0.php && php -l installer-v1.2.0.php && php -l hosting-installer.php && php -l installer-v1.0.0.php && php -l installer-v1.1.0.php && php -l scripts/ReleaseManifest.php && php -l scripts/build-release-manifest.php
       - working-directory: bot
         run: composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader && composer check-platform-reqs
       - working-directory: bot
@@ -94,6 +95,7 @@ jobs:
             installer-v1.0.0.php
             installer-v1.1.0.php
             installer-v1.2.0.php
+            installer-v1.3.0.php
       - name: Ensure the release tag is unused
         if: env.RELEASE_VERSION_INPUT != ''
         run: |
@@ -114,3 +116,15 @@ jobs:
           files: |
             telegram-bot-manager-nutgram.zip
             release-manifest.json
+      - name: Attach mobile installer and Persian release notes to tested preview
+        if: github.event_name == 'push' && github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Publish mobile installer 1.3.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view v1.0.6-rc.1 --json body --jq '.body' > /tmp/notes.md
+          if ! grep -Fq '## نسخهٔ آزمایشی ربات 1.0.6-rc.1' /tmp/notes.md; then
+            cat docs/releases/1.0.6-rc.1.fa.md >> /tmp/notes.md
+          fi
+          gh release edit v1.0.6-rc.1 --notes-file /tmp/notes.md
+          zip installer-v1.3.0.zip installer-v1.3.0.php
+          gh release upload v1.0.6-rc.1 installer-v1.3.0.php installer-v1.3.0.zip --clobber
