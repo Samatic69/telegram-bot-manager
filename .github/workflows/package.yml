@@ -45,7 +45,7 @@ jobs:
           rm -rf tmp/queue tmp/logs tmp/cache
   package:
     env:
-      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.1' && '1.0.6-rc.1') || '' }}
+      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
       RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel || 'preview' }}
     needs: compatibility
     runs-on: ubuntu-latest
@@ -84,6 +84,7 @@ jobs:
             export RELEASE_TAG="snapshot-${GITHUB_SHA:0:8}"
           fi
           printf '%s\n' "$RELEASE_VERSION" > bot/RELEASE
+          zip installer-v1.3.1.zip installer-v1.3.1.php
           zip -qr telegram-bot-manager-nutgram.zip bot -x '*/.git/*'
           php scripts/build-release-manifest.php
       - uses: actions/upload-artifact@v4
@@ -113,18 +114,11 @@ jobs:
           name: Telegram Bot Manager v${{ env.RELEASE_VERSION_INPUT }} — Shared Hosting
           prerelease: ${{ env.RELEASE_CHANNEL_INPUT == 'preview' }}
           make_latest: ${{ env.RELEASE_CHANNEL_INPUT == 'stable' }}
+          body: |
+            زمان انتشار هر نسخه در نصب‌کننده و پنل به‌روزرسانی به وقت تهران نمایش داده می‌شود.
+            برای نصب تازه روی هاست، installer-v1.3.1.zip را دریافت و استخراج کنید.
           files: |
+            installer-v1.3.1.php
+            installer-v1.3.1.zip
             telegram-bot-manager-nutgram.zip
             release-manifest.json
-      - name: Attach mobile installer and Persian release notes to tested preview
-        if: github.event_name == 'push' && github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Publish mobile installer 1.3.0'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view v1.0.6-rc.1 --json body --jq '.body' > /tmp/notes.md
-          if ! grep -Fq '## نسخهٔ آزمایشی ربات 1.0.6-rc.1' /tmp/notes.md; then
-            cat docs/releases/1.0.6-rc.1.fa.md >> /tmp/notes.md
-          fi
-          gh release edit v1.0.6-rc.1 --notes-file /tmp/notes.md
-          zip installer-v1.3.0.zip installer-v1.3.0.php
-          gh release upload v1.0.6-rc.1 installer-v1.3.0.php installer-v1.3.0.zip --clobber

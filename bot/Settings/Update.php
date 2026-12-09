@@ -6,6 +6,7 @@ if (empty($_SESSION['is_authenticated']) || !in_array(strtolower($_SESSION['role
 
 $root = dirname(__DIR__);
 require_once $root . '/app/GitHubRelease.php';
+require_once $root . '/app/ReleaseTime.php';
 $_SESSION['update_csrf'] ??= bin2hex(random_bytes(24));
 $error = '';
 $version = '';
@@ -13,8 +14,12 @@ $currentVersion = trim((string) @file_get_contents((is_file($root.'/RELEASE') ? 
 $currentVersion = $currentVersion !== '' ? $currentVersion : 'نامشخص';
 $client = new GitHubRelease();
 $releases = [];
+$currentPublished = '';
 try {
     $releases = $client->listInstallableReleases(true);
+    foreach ($releases as $entry) {
+        if ($entry['version'] === $currentVersion) { $currentPublished = $entry['published_at']; break; }
+    }
     if ($currentVersion !== 'نامشخص') {
         $releases = array_values(array_filter($releases, static fn(array $release): bool => version_compare($release['version'], $currentVersion, '>')));
     }
@@ -154,7 +159,7 @@ select{box-sizing:border-box;width:100%;padding:13px;border:1px solid #d5deeb;bo
 <h1>به‌روزرسانی برنامه</h1>
 <?php if ($done !== ''): ?><p role="status">نسخهٔ <?= htmlspecialchars($done, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?> نصب شد.</p><?php endif; ?>
 <?php if ($error !== ''): ?><p role="alert"><?= htmlspecialchars($error, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></p><?php endif; ?>
-<p>نسخهٔ فعلی: <strong dir="ltr"><?= htmlspecialchars($currentVersion, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></strong></p>
+<p>نسخهٔ فعلی: <strong dir="ltr"><?= htmlspecialchars($currentVersion, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></strong><?php if ($currentPublished !== ''): ?> · انتشار به وقت تهران <bdi dir="ltr"><?= releaseTimeTehran($currentPublished) ?></bdi><?php endif; ?></p>
 <p>نسخه‌های بالاتر و دارای بستهٔ معتبر از GitHub خوانده می‌شوند. نسخه‌های آزمایشی با برچسب مشخص نمایش داده می‌شوند. تنظیمات، کاربران و داده‌های فعلی حفظ می‌شوند.</p>
 <?php if ($releases !== []): ?>
 <form method="post">
@@ -163,9 +168,9 @@ select{box-sizing:border-box;width:100%;padding:13px;border:1px solid #d5deeb;bo
 <select id="release_id" name="release_id" required>
 <?php foreach ($releases as $release): ?>
 <?php
-$label = $release['name'] . ' — ' . $release['version'];
+$label = $release['version'];
 $label .= $release['prerelease'] ? ' — آزمایشی' : ' — پایدار';
-$label .= ' — ' . substr($release['published_at'], 0, 10);
+$label .= ' — ' . releaseTimeTehran($release['published_at']) . ' تهران';
 ?>
 <option value="<?= (int) $release['id'] ?>" <?= $release['id'] === $recommendedId ? 'selected' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></option>
 <?php endforeach; ?>
