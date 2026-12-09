@@ -6,6 +6,9 @@ $buttons=[];
 $config=__DIR__.'/Dashboard_config.php';
 if (is_file($config)) { require $config; }
 $buttons=is_array($buttons??null)?$buttons:[];
+if (!in_array('Update.php',array_column($buttons,'link'),true)) {
+    $buttons[]=['label'=>'به‌روزرسانی برنامه','link'=>'Update.php','order'=>90,'emoji'=>'🔄'];
+}
 usort($buttons,static fn($a,$b)=>(int)($a['order']??0)<=>(int)($b['order']??0));
 usort($buttons,static fn($a,$b)=>(int)($a['order']??0)<=>(int)($b['order']??0));
 ?>

@@ -7,6 +7,9 @@ $file=__DIR__.'/Dashboard_config.php';
 $buttons=[];
 if (is_file($file)) { require $file; }
 $buttons=is_array($buttons??null)?$buttons:[];
+if (!in_array('Update.php',array_column($buttons,'link'),true)) {
+    $buttons[]=['label'=>'به‌روزرسانی برنامه','link'=>'Update.php','order'=>90,'emoji'=>'🔄'];
+}
 if (!array_filter($buttons,static fn($b)=>is_array($b)&&($b['link']??'')==='queue.php')) $buttons[]=['label'=>'فایل‌های در حال پردازش','link'=>'queue.php','order'=>4,'emoji'=>'⏳','locked'=>true];
 usort($buttons,static fn($a,$b)=>(int)($a['order']??0)<=>(int)($b['order']??0));
 $_SESSION['dashboard_csrf']??=bin2hex(random_bytes(24)); $csrf=(string)$_SESSION['dashboard_csrf'];
