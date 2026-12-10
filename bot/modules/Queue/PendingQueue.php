@@ -62,6 +62,21 @@ final class PendingQueue
         });
     }
 
+    /** Find a prior Telegram file from this user by Telegram's stable file_unique_id. */
+    public function findTelegramDuplicate(int $userId, string $uniqueId): ?array
+    {
+        if ($userId <= 0 || $uniqueId === '') return null;
+        $matches = [];
+        foreach ($this->load() as $id => $job) {
+            if (!is_array($job) || (int)($job['user'] ?? 0) !== $userId) continue;
+            if (!hash_equals((string)($job['file_unique_id'] ?? ''), $uniqueId)) continue;
+            if (!in_array((string)($job['status'] ?? ''), ['pending_confirm','accepted','queued','mt_forwarded','mt_locating_media','mtworker_triggered','done'], true)) continue;
+            $matches[] = $job + ['_id'=>(string)$id];
+        }
+        usort($matches, static fn(array $a, array $b): int => (strtotime((string)($b['ts'] ?? '')) ?: 0) <=> (strtotime((string)($a['ts'] ?? '')) ?: 0));
+        return $matches[0] ?? null;
+    }
+
     public function get(string $id): ?array
     {
         $all = $this->load();

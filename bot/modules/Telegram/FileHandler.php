@@ -275,6 +275,7 @@ final class TelegramFileHandler
         $mime   = (string)$info['mime'];
         $dims   = $info['dims'] ?? null;
         $fileId = (string)$info['file_id'];
+        $uniqueId = (string)($info['file_unique_id'] ?? '');
 
         $limitPr = ((int)$this->settings->get('log.size_file_pr', 200)) * 1024 * 1024;
         if ($size > $limitPr) {
@@ -292,6 +293,13 @@ final class TelegramFileHandler
         }
 
         $srcMid = (int)($msg['message_id'] ?? 0);
+        if ($uniqueId !== '') {
+            $duplicate = $this->queue->findTelegramDuplicate($uid, $uniqueId);
+            if ($duplicate !== null) {
+                $this->respondToDuplicate($uid, $duplicate);
+                return;
+            }
+        }
         $jobId  = md5("tg|{$uid}|{$fileId}|" . ($srcMid ?: uniqid('', true)));
 
         $textPreview = "📥 فایل دریافت شد. برای شروع دانلود، تأیید کنید.\n" .
@@ -314,6 +322,7 @@ final class TelegramFileHandler
             'confirm_message_id' => 0,
 
             'file_id'            => $fileId,
+            'file_unique_id'     => $uniqueId,
             'ts'                 => date('Y-m-d H:i:s'),
         ];
         $this->queue->put($jobId, $jobData);
@@ -329,6 +338,26 @@ final class TelegramFileHandler
         ]);
     }
 
+    private function respondToDuplicate(int $userId, array $job): void
+    {
+        $id = (string)($job['_id'] ?? '');
+        $status = (string)($job['status'] ?? '');
+        if ($status === 'done') {
+            $stored = (string)($job['stored_name'] ?? '');
+            if ($stored !== '' && is_file($this->tmp->path('downloads', $stored))) {
+                $url = DownloadLink::url($this->tmp->web(), $stored, (string)($job['name'] ?? $stored));
+                $this->messenger->sendMessage($userId, "این فایل قبلاً دریافت شده است. لینک تازهٔ دانلود آن:\\n" . $url);
+                return;
+            }
+        }
+        if ($status === 'pending_confirm' && $id !== '') {
+            $text = "این فایل قبلاً ارسال شده و هنوز منتظر تأیید شماست.";
+            $this->messenger->sendMessage($userId, $text, ['reply_markup'=>MessageTheme::confirmKeyboard($id)]);
+            return;
+        }
+        $this->messenger->sendMessage($userId, "این فایل قبلاً دریافت شده و در صف یا در حال پردازش است. درخواست تکراری ثبت نشد.");
+    }
+
     /**
      * استخراج اطلاعات مدیا از پیام تلگرام (نام یکتا)
      */
@@ -338,6 +367,7 @@ final class TelegramFileHandler
         $size   = 0;
         $mime   = null;
         $fileId = null;
+        $fileUniqueId = null;
         $dims   = null;
 
         $makeUniqueName = function (string $prefix, string $ext): string {
@@ -352,6 +382,7 @@ final class TelegramFileHandler
             $size   = (int)($f['file_size'] ?? 0);
             $mime   = $f['mime_type'] ?? 'application/octet-stream';
             $fileId = $f['file_id'] ?? null;
+            $fileUniqueId = $f['file_unique_id'] ?? null;
 
         } elseif (isset($msg['photo'])) {
             $arr = $msg['photo'];
@@ -361,6 +392,7 @@ final class TelegramFileHandler
             $size   = (int)($f['file_size'] ?? 0);
             $mime   = 'image/jpeg';
             $fileId = $f['file_id'] ?? null;
+            $fileUniqueId = $f['file_unique_id'] ?? null;
 
             if (($f['width'] ?? null) && ($f['height'] ?? null)) {
                 $dims = $f['width'] . 'x' . $f['height'];
@@ -372,6 +404,7 @@ final class TelegramFileHandler
             $size   = (int)($f['file_size'] ?? 0);
             $mime   = $f['mime_type'] ?? 'video/mp4';
             $fileId = $f['file_id'] ?? null;
+            $fileUniqueId = $f['file_unique_id'] ?? null;
 
         } elseif (isset($msg['audio'])) {
             $f      = $msg['audio'];
@@ -379,6 +412,7 @@ final class TelegramFileHandler
             $size   = (int)($f['file_size'] ?? 0);
             $mime   = $f['mime_type'] ?? 'audio/mpeg';
             $fileId = $f['file_id'] ?? null;
+            $fileUniqueId = $f['file_unique_id'] ?? null;
 
         } elseif (isset($msg['voice'])) {
             $f      = $msg['voice'];
@@ -386,6 +420,7 @@ final class TelegramFileHandler
             $size   = (int)($f['file_size'] ?? 0);
             $mime   = $f['mime_type'] ?? 'audio/ogg';
             $fileId = $f['file_id'] ?? null;
+            $fileUniqueId = $f['file_unique_id'] ?? null;
 
         } else {
             return null;
@@ -398,6 +433,7 @@ final class TelegramFileHandler
 
         return [
             'file_id' => (string)$fileId,
+            'file_unique_id' => (string)$fileUniqueId,
             'name'    => (string)$name,
             'size'    => $size,
             'mime'    => (string)$mime,
