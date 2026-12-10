@@ -119,14 +119,14 @@ final class MessageTheme
         ?string $dims,
         string $url
     ): string {
-        $m  = "🎉 قبلاً دریافت شده است😎\\n";
-        $m .= "🪪 نام فایل : " . self::esc(self::shortName($name)) . "\\n";
-        $m .= "📦 حجم فایل : " . self::esc($size) . "\\n";
-        $m .= "🧩 فرمت فایل : " . self::esc($format) . "\\n";
+        $m  = "🎉 قبلاً دریافت شده است😎\n";
+        $m .= "🪪 نام فایل : " . self::esc(self::shortName($name)) . "\n";
+        $m .= "📦 حجم فایل : " . self::esc($size) . "\n";
+        $m .= "🧩 فرمت فایل : " . self::esc($format) . "\n";
         if ($dims && $dims !== '—') {
-            $m .= "📐 ابعاد : " . self::esc($dims) . "\\n";
+            $m .= "📐 ابعاد : " . self::esc($dims) . "\n";
         }
-        $m .= "\\n🔗 " . $url;
+        $m .= "\n🔗 " . $url;
         return $m;
     }
 
