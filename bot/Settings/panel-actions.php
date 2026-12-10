@@ -10,14 +10,16 @@ function panelActions(string $page, bool $preview = false): void
     $refresh = $queue ? 'queue.php' : 'UpdatePanel.php?channel='.($preview ? 'preview' : 'stable');
 ?>
 <section class="panel tm-preferences" aria-label="تنظیمات نمایش">
+<h2 class="tm-section-title">تنظیمات نمایش</h2>
 <label for="tm-choice"><?= $queue ? 'تازه‌سازی خودکار وضعیت صف' : 'کانال پیش‌فرض به‌روزرسانی' ?></label>
 <select id="tm-choice"><?php foreach ($options as $key=>$label): ?><option value="<?= $key ?>" <?= (string)$key === $selected ? 'selected' : '' ?>><?= $label ?></option><?php endforeach ?></select>
+</section>
 <div class="tm-actions">
 <button type="button" class="action-button save" id="tm-save">ذخیره</button>
 <a class="action-button refresh" href="<?= $refresh ?>">بروزرسانی</a>
 <a class="action-button exit" href="Dashboard.php">بازگشت</a>
 </div><small role="status" id="tm-result"></small>
-</section>
+<?php $is_included = true; echo function_exists('generate_server_info') ? generate_server_info() : include __DIR__.'/Footer.php'; ?>
 <script>
 document.getElementById('tm-save').addEventListener('click', () => {
     const value = document.getElementById('tm-choice').value;

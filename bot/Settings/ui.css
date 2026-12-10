@@ -18,3 +18,26 @@ a{color:#315eea}button,input,select,textarea{font:inherit}button,.btn,[type=subm
 .tm-update article,.tm-update nav{border:1px solid var(--tm-line);border-radius:14px}
 .tm-update button[name=action],.page .primary{background:#195cc7;color:white;border:0;padding:.6rem 1.1rem}
 @media(max-width:640px){.tm-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr))}.tm-actions>*{width:100%}.tm-preferences select{width:100%}.tm-update{overflow-wrap:anywhere}}
+
+/* Settings pages follow the layout of Setting_config_edit.php. */
+main.tm-settings{display:block;width:min(100%,52rem);max-width:52rem;margin:1.5rem auto;padding:clamp(1rem,4vw,2rem);background:#fff;border-radius:18px;box-shadow:var(--tm-shadow)}
+.tm-settings .top,.tm-settings .hero,.tm-settings>h1,.tm-settings .card>h1,.tm-settings .tm-section-title{display:block;margin:0 0 1rem;padding:.75rem 1rem;background:#0d6efd;color:white;border-radius:12px 12px 0 0;text-align:start}
+.tm-settings .top h1,.tm-settings .top .muted,.tm-settings .hero h1,.tm-settings .hero p{color:white}
+.tm-settings .tm-section-title{font-size:1.03rem;margin:-1rem -1rem 1rem}
+.tm-settings .tm-preferences{padding:1rem!important;margin:1rem 0 1.5rem;overflow:hidden}
+.tm-settings .tm-preferences label{font-weight:700;margin-bottom:.5rem}
+.tm-settings .tm-preferences select{display:block;width:100%;min-height:44px;text-align:start}
+.tm-settings .tm-actions{display:flex;gap:.8rem;margin:1.5rem 0;align-items:stretch}
+.tm-settings .tm-actions>*:not(input){flex:1;min-height:46px;box-shadow:0 3px 8px #17243a19}
+.tm-settings .tm-actions .save::after{content:"⇩"}
+.tm-settings .tm-actions .refresh::after{content:"⟳"}
+.tm-settings .tm-actions .exit::after{content:"⇥"}
+.tm-settings footer.server-info{border-top:1px solid #dfe3e8;padding-top:1rem;margin-top:1.5rem}
+.tm-settings .server-info .row{display:flex;flex-wrap:wrap;justify-content:center;gap:.75rem}
+.tm-settings .server-info .badge{border:1px solid #dfe3e8;border-radius:6px;padding:.15rem .5rem;font-size:.85rem}
+@media(max-width:640px){main.tm-settings{padding:1rem}.tm-settings .tm-actions{flex-direction:column}.tm-settings .tm-actions>*:not(input){width:100%;flex:auto}.tm-settings .summary,.tm-settings .fields{grid-template-columns:1fr}.tm-settings .fields label{grid-column:1!important}}
+
+@media(max-width:640px){
+ div:has(> .action-button.save):has(> .action-button.exit){display:flex!important;flex-direction:column!important;gap:.85rem!important;align-items:stretch!important}
+ div:has(> .action-button.save):has(> .action-button.exit)>.action-button{width:100%!important;margin-inline:0!important;min-height:46px}
+}

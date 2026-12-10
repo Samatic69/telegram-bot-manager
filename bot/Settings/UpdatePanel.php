@@ -13,7 +13,7 @@ ob_start();
 panelActions('update', $preview);
 $toolbar = ob_get_clean();
 echo str_replace(
-    ['href="ui.css"', '<main><a href="Dashboard.php">داشبورد</a>', '</h1>'],
-    ['href="ui.css?v=rc4"', '<main class="panel tm-update">', '</h1>'.$toolbar],
+    ['href="ui.css"', '<main><a href="Dashboard.php">داشبورد</a>', '</main>'],
+    ['href="ui.css?v=rc5"', '<main class="tm-settings tm-update">', $toolbar.'</main>'],
     $html
 );
