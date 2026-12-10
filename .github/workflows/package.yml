@@ -1,7 +1,7 @@
 name: Validate and build hosting release
 on:
   push:
-    branches: [nutgram-hosting-release, audit/hardening-v1.0.4, preview/duplicate-file-1.0.7-rc3]
+    branches: [nutgram-hosting-release, audit/hardening-v1.0.4, preview/duplicate-message-1.0.7-rc4]
   workflow_dispatch:
     inputs:
       release_version:
@@ -56,7 +56,7 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/layout/node_modules" node tests/settings-layout.cjs
   package:
     env:
-      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && '1.0.6') || (github.ref_name == 'preview/duplicate-file-1.0.7-rc3' && github.event.head_commit.message == 'Release v1.0.7-rc.3' && '1.0.7-rc.3') || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
+      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && '1.0.6') || (github.ref_name == 'preview/duplicate-message-1.0.7-rc4' && github.event.head_commit.message == 'Release v1.0.7-rc.4' && '1.0.7-rc.4') || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
       RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && 'stable') || 'preview' }}
     needs: compatibility
     runs-on: ubuntu-latest

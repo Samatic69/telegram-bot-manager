@@ -353,7 +353,14 @@ final class TelegramFileHandler
             $stored = (string)($job['stored_name'] ?? '');
             if ($stored !== '' && is_file($this->tmp->path('downloads', $stored))) {
                 $url = DownloadLink::url($this->tmp->web(), $stored, (string)($job['name'] ?? $stored));
-                $this->messenger->sendMessage($userId, "این فایل قبلاً دریافت شده است. لینک تازهٔ دانلود آن:\\n" . $url);
+                $text = MessageTheme::downloadAlreadyReceived(
+                    (string)($job['name'] ?? $stored),
+                    MessageTheme::sizeMB((int)($job['size'] ?? 0)),
+                    (string)($job['mime'] ?? 'application/octet-stream'),
+                    isset($job['dims']) ? (string)$job['dims'] : null,
+                    $url
+                );
+                $this->messenger->sendMessage($userId, $text);
                 return;
             }
         }

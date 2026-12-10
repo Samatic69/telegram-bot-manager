@@ -112,6 +112,24 @@ final class MessageTheme
         return $m;
     }
 
+    public static function downloadAlreadyReceived(
+        string $name,
+        string $size,
+        string $format,
+        ?string $dims,
+        string $url
+    ): string {
+        $m  = "🎉 قبلاً دریافت شده است😎\\n";
+        $m .= "🪪 نام فایل : " . self::esc(self::shortName($name)) . "\\n";
+        $m .= "📦 حجم فایل : " . self::esc($size) . "\\n";
+        $m .= "🧩 فرمت فایل : " . self::esc($format) . "\\n";
+        if ($dims && $dims !== '—') {
+            $m .= "📐 ابعاد : " . self::esc($dims) . "\\n";
+        }
+        $m .= "\\n🔗 " . $url;
+        return $m;
+    }
+
     public static function fileDeleted(string $name, string $size, string $format, ?string $dims = null): string
     {
         $m  = "🧹 فایل حذف شد\n";
