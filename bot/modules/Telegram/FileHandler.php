@@ -296,8 +296,15 @@ final class TelegramFileHandler
         if ($uniqueId !== '') {
             $duplicate = $this->queue->findTelegramDuplicate($uid, $uniqueId);
             if ($duplicate !== null) {
-                $this->respondToDuplicate($uid, $duplicate);
-                return;
+                $stored = (string)($duplicate['stored_name'] ?? '');
+                $completedFileExists = ($duplicate['status'] ?? '') === 'done'
+                    && $stored !== ''
+                    && is_file($this->tmp->path('downloads', $stored));
+                if (($duplicate['status'] ?? '') !== 'done' || $completedFileExists) {
+                    $this->respondToDuplicate($uid, $duplicate);
+                    return;
+                }
+                $this->logger->info('duplicate_file_requeued_missing_copy', ['job_id'=>(string)($duplicate['_id'] ?? '')]);
             }
         }
         $jobId  = md5("tg|{$uid}|{$fileId}|" . ($srcMid ?: uniqid('', true)));
