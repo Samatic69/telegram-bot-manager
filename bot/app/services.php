@@ -27,5 +27,5 @@ function services(SettingsManager $settings): array {
     $workQueue = new WorkQueue();
 
     return [new TelegramFileHandler($settings,$mess,$logger,$folders,$tmp,$users,$queue,$workQueue),
-        new CallbackHandler($settings,$logger,$tmp,$queue,$mess,$users), $users];
+        new CallbackHandler($settings,$logger,$tmp,$queue,$mess,$users), $users, $logger];
 }

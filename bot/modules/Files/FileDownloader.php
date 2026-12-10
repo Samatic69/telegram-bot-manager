@@ -39,7 +39,7 @@ final class FileDownloader
         // URL امن برای لاگ
         $safeUrl = $this->maskTelegramFileUrl($url);
 
-        $this->logger->info('tg_download_start', [
+        $this->logger->debug('tg_download_start', [
             'file_id'   => $fileId,
             'file_path' => $filePath,
             'url'       => $safeUrl,
@@ -60,7 +60,7 @@ final class FileDownloader
             $this->logger->warning('http_download_rejected_url', ['url' => $this->safeUrlForLog($url)]);
             return false;
         }
-        $this->logger->info('http_download_start', [
+        $this->logger->debug('http_download_start', [
             'url'       => $this->safeUrlForLog($url),
             'save_path' => $savePath,
         ]);
@@ -203,7 +203,7 @@ final class FileDownloader
 
         $speed = $elapsedMs > 0 ? (int)round($writtenTotal / ($elapsedMs / 1000)) : 0;
 
-        $this->logger->info('download_success', [
+        $this->logger->debug('download_success', [
             'url'               => $safeUrl,
             'bytes'             => $writtenTotal,
             'path'              => $savePath,

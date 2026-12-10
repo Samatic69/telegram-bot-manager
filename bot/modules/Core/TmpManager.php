@@ -18,7 +18,7 @@ final class TmpManager
             }
         }
 
-        $this->logger->info('Active folder', [
+        $this->logger->debug('Active folder', [
             'disk' => $this->disk(),
             'web'  => $this->web(),
         ]);

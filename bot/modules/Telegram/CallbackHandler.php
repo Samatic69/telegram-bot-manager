@@ -253,6 +253,7 @@ final class CallbackHandler
             @unlink($this->tmp->path('downloads', $storedName));
             throw new DomainException('دسترسی این کاربر غیرفعال شده است؛ فایل تحویل داده نشد.');
         }
+        $this->logger->info('file_ready', ['job_id'=>$jobId, 'bytes'=>$bytes]);
         $url = DownloadLink::url($this->tmp->web(), $storedName, (string)($job['name'] ?? $storedName));
         unset($job['url']);
         $job = array_merge($job, [
@@ -275,6 +276,7 @@ final class CallbackHandler
             'disable_web_page_preview' => true,
         ]);
         $this->requireDelivery($response);
+        $this->logger->info('download_link_message_confirmed', ['job_id'=>$jobId]);
         $this->queue->put($jobId, $job);
     }
 

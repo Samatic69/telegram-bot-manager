@@ -4,18 +4,18 @@ require_once __DIR__.'/UpgradeGate.php';
 enterBotRuntime();
 require_once __DIR__.'/services.php';
 require_once __DIR__.'/WorkQueue.php';
-function processNext(): bool {
+function processNext(string $source = 'panel'): bool {
     $settings = new SettingsManager(dirname(__DIR__).'/Settings/config.php');
-    [$files, $callbacks] = services($settings);
+    [$files, $callbacks, , $logger] = services($settings);
     $files->maintenance();
-    return (new WorkQueue())->runOne($callbacks);
+    return (new WorkQueue())->runOne($callbacks, $logger, $source);
 }
-function processBatch(int $maxSeconds = 45, int $maxJobs = 40): int {
+function processBatch(int $maxSeconds = 45, int $maxJobs = 40, string $source = 'cli'): int {
     $start = microtime(true);
     $processed = 0;
     while ($processed < max(1, $maxJobs)) {
         if ($processed > 0 && microtime(true) - $start >= max(1, $maxSeconds)) break;
-        if (!processNext()) break;
+        if (!processNext($source)) break;
         $processed++;
     }
     return $processed;

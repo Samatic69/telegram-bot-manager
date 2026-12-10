@@ -29,7 +29,7 @@ try {
     date_default_timezone_set($settings->get('log.timezone', 'Asia/Tehran'));
 
     require_once __DIR__.'/vendor/autoload.php';
-    [$files, $callbacks, $users] = services($settings);
+    [$files, $callbacks, $users, $logger] = services($settings);
     $input = json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
     $pendingPath=__DIR__.'/tmp/setup-pending.php';
     if (is_file($pendingPath) && !is_file(__DIR__.'/tmp/installed.lock')) {
@@ -40,7 +40,7 @@ try {
     $bot = new \SergiX44\Nutgram\Nutgram($telegramToken);
     $bot->setRunningMode(\SergiX44\Nutgram\RunningMode\Webhook::class);
     $bot->onMessage(static function () use ($files, $input) { $files->run($input); });
-    $bot->onCallbackQuery(static function () use ($callbacks, $input, $users, $bot) {
+    $bot->onCallbackQuery(static function () use ($callbacks, $input, $users, $bot, $logger) {
         $cb = $input['callback_query'];
         $uid = (int)($cb['from']['id'] ?? 0);
         if ($users->isAllowed($uid) && preg_match('/^(accept|cancel)(?:_group)?:/', $cb['data'] ?? '')) {
@@ -58,6 +58,7 @@ try {
                 $items = $callbacks->approvedItems($cb);
                 if ($queue->hasAny(array_keys($items))) throw new DomainException('این درخواست قبلاً ثبت شده است.');
                 $queue->addItems($items);
+                foreach (array_keys($items) as $id) $logger->info('job_confirmed', ['job_id'=>(string)$id]);
                 $notice='در صف پردازش ثبت شد';
             } catch (DomainException $e) { $notice=$e->getMessage(); } finally { fclose($lock); }
             $bot->answerCallbackQuery(callback_query_id: $cb['id'], text: $notice);
@@ -72,7 +73,7 @@ try {
     } elseif (function_exists('litespeed_finish_request')) {
         litespeed_finish_request();
     }
-    try { processBatch(8, 40); } catch (Throwable $e) { error_log('post-webhook queue runner failed: ' . get_class($e)); }
+    try { processBatch(8, 40, 'webhook'); } catch (Throwable $e) { error_log('post-webhook queue runner failed: ' . get_class($e)); }
 } catch (Throwable $e) {
     $logger = $logger ?? new Logger(['log'=>['log_file'=>'yes', 'log_file_name'=>'emergency.log', 'log_type'=>'advanced', 'timezone'=>'Asia/Tehran']]);
     $logger->error('Top-level error', ['error'=>$e->getMessage(), 'trace'=>$e->getTraceAsString()]);

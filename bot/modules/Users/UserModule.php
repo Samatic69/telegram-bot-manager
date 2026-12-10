@@ -85,7 +85,7 @@ final class UserModule
 
         $this->users = $norm;
 
-        $this->logger->info('UserManager.php loaded', [
+        $this->logger->debug('UserManager.php loaded', [
             'path'  => $path,
             'count' => count($this->users),
         ]);

@@ -25,7 +25,7 @@ final class InternalJobRunner
     {
         $started = microtime(true);
         $jobs = $this->queue->all();
-        $this->logger->info('runner_tick_enter', ['jobs_count' => is_array($jobs) ? count($jobs) : 0]);
+        $this->logger->debug('runner_tick_enter', ['jobs_count' => is_array($jobs) ? count($jobs) : 0]);
 
         if (!is_array($jobs) || !$jobs) {
             return;
@@ -39,7 +39,7 @@ final class InternalJobRunner
             // بودجه زمانی
             $elapsedMs = (int)round((microtime(true) - $started) * 1000);
             if ($elapsedMs > $budgetMs) {
-                $this->logger->info('runner_budget_exit', ['job_id' => $jobId]);
+                $this->logger->debug('runner_budget_exit', ['job_id' => $jobId]);
                 return;
             }
 
@@ -49,7 +49,7 @@ final class InternalJobRunner
             if ($status === 'forwarded_to_mtproto' || $status === 'mt_forwarded') {
                 $job = array_merge($job, ['status' => 'mt_locating_media']);
                 $this->queue->put($jobId, $job);
-                $this->logger->info('runner_tick', ['job_id' => $jobId, 'from' => $status, 'to' => 'mt_locating_media']);
+                $this->logger->debug('runner_tick', ['job_id' => $jobId, 'from' => $status, 'to' => 'mt_locating_media']);
                 // در همین tick یک قدم دیگر هم می‌توانیم برویم
                 $job = $this->queue->get($jobId) ?: ($job + ['status' => 'mt_locating_media']);
                 $status = 'mt_locating_media';
@@ -63,7 +63,7 @@ final class InternalJobRunner
 
                 $cooldown = 6; // ثانیه
                 if ($lastTry > 0 && ($now - $lastTry) < $cooldown) {
-                    $this->logger->info('runner_mtworker_cooldown', [
+                    $this->logger->debug('runner_mtworker_cooldown', [
                         'job_id' => $jobId,
                         'wait_s' => $cooldown - ($now - $lastTry),
                     ]);
