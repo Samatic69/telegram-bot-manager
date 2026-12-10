@@ -191,9 +191,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <button type="submit" class="action-button save">
                         <i class="bi bi-save"></i> ذخیره
                     </button>
-                    <button type="button" onclick="location.reload();" class="action-button refresh">
-                        <i class="bi bi-arrow-repeat"></i> بروزرسانی
-                    </button>
+                    
                     <button type="submit" name="exit" class="action-button exit">
                         <i class="bi bi-box-arrow-right"></i> بازگشت
                     </button>
@@ -230,5 +228,6 @@ document.addEventListener('click', (e) => {
 </script>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="edit-actions.js?v=rc7"></script>
 </body>
 </html>

@@ -23,10 +23,17 @@ for i,v,beta in [(1,'1.1.0',False),(2,'1.0.6-rc.6',True)]:
 json.dump(dict(saved_at=int(time.time()),releases=rows),open(sys.argv[1],'w'))
 PY
 get 'UpdatePanel.php?channel=preview' > "$tmp/page"
-grep -q 'value="2"' "$tmp/page"
-! grep -q 'value="1"' "$tmp/page" || exit 1
+grep -q 'pick=2#decision' "$tmp/page"
+! grep -q 'pick=1#decision' "$tmp/page" || exit 1
 get 'UpdatePanel.php?channel=stable' > "$tmp/page"
-grep -q 'value="1"' "$tmp/page"
+grep -q 'pick=1#decision' "$tmp/page"
+get 'UpdatePanel.php?channel=preview&pick=2' > "$tmp/page"
+grep -q 'id="install"' "$tmp/page"
+grep -q 'انصراف از انتخاب' "$tmp/page"
+get 'UpdatePanel.php?channel=stable&pick=2' > "$tmp/page"
+! grep -q 'id="install"' "$tmp/page" || exit 1
+get 'UpdatePanel.php' > "$tmp/page"
+! grep -q 'release-choice" href' "$tmp/page" || exit 1
 private="$tmp/.tbm-upgrade-$(printf %s "$root" | sha256sum | cut -c1-32)"
 printf '{"phase":"apply","version":"1.0.6-rc.6","files":["a","b"],"index":1}' > "$private/state.json"
 get 'UpdatePanel.php' > "$tmp/page"

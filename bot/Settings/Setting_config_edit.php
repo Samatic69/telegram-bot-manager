@@ -350,7 +350,7 @@ $serverFooter = include __DIR__ . '/Footer.php';
 
             <div class="text-end">
                 <button type="submit" class="action-button save"><i class="bi bi-save"></i> ذخیره</button>
-                <button type="button" onclick="location.reload();" class="action-button refresh"><i class="bi bi-arrow-repeat"></i> بروزرسانی</button>
+                
                 <button type="submit" name="exit" class="action-button exit"><i class="bi bi-box-arrow-right"></i> بازگشت</button>
             </div>
         </form>
@@ -418,5 +418,6 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 });
 </script>
+<script src="edit-actions.js?v=rc7"></script>
 </body>
 </html>

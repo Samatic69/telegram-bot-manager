@@ -16,11 +16,20 @@ function panelActions(string $page, bool $preview = false): void
 </section>
 <div class="tm-actions">
 <button type="button" class="action-button save" id="tm-save">ذخیره</button>
-<a class="action-button refresh" href="<?= $refresh ?>">بروزرسانی</a>
 <a class="action-button exit" href="Dashboard.php">بازگشت</a>
 </div><small role="status" id="tm-result"></small>
 <?php $is_included = true; echo function_exists('generate_server_info') ? generate_server_info() : include __DIR__.'/Footer.php'; ?>
 <script>
+const prefChoice=document.getElementById('tm-choice'), prefSave=document.getElementById('tm-save'), prefExit=document.querySelector('.tm-actions .exit');
+const baseline=prefChoice.value;
+function syncPreference(){
+    const dirty=prefChoice.value!==baseline;
+    prefSave.style.setProperty('display',dirty?'inline-flex':'none','important');
+    prefExit.textContent=dirty?'انصراف از تغییرات':'بازگشت';
+}
+prefChoice.addEventListener('change',syncPreference);
+prefExit.addEventListener('click',event=>{if(prefChoice.value!==baseline){event.preventDefault();prefChoice.value=baseline;syncPreference()}});
+syncPreference();
 document.getElementById('tm-save').addEventListener('click', () => {
     const value = document.getElementById('tm-choice').value;
     const name = <?= json_encode($cookie) ?>;
