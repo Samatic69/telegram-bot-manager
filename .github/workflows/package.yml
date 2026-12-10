@@ -54,8 +54,8 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/layout/node_modules" node tests/settings-layout.cjs
   package:
     env:
-      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'preview/context-actions-rc7' && github.event.head_commit.message == 'Release v1.0.6-rc.7' && '1.0.6-rc.7') || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
-      RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel || 'preview' }}
+      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && '1.0.6') || (github.ref_name == 'preview/context-actions-rc7' && github.event.head_commit.message == 'Release v1.0.6-rc.7' && '1.0.6-rc.7') || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
+      RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && 'stable') || 'preview' }}
     needs: compatibility
     runs-on: ubuntu-latest
     steps:
@@ -124,7 +124,7 @@ jobs:
           prerelease: ${{ env.RELEASE_CHANNEL_INPUT == 'preview' }}
           make_latest: ${{ env.RELEASE_CHANNEL_INPUT == 'stable' }}
           body: |
-            کانال و نسخه را انتخاب کنید؛ نصب فقط با دکمه سبز شماره‌دار شروع می‌شود. در فرم‌های تنظیمات، ذخیره پس از ویرایش ظاهر می‌شود.
+            نسخهٔ پایهٔ پایدار بر مبنای نسخهٔ آزموده‌شدهٔ 1.0.6-rc.7. کانال و نسخه را انتخاب کنید؛ نصب فقط با دکمه سبز شماره‌دار شروع می‌شود. در فرم‌های تنظیمات، ذخیره پس از ویرایش ظاهر می‌شود.
             زمان انتشار هر نسخه در نصب‌کننده و پنل به‌روزرسانی به وقت تهران نمایش داده می‌شود.
             برای نصب تازه روی هاست، installer-v1.3.1.zip را دریافت و استخراج کنید.
           files: |
@@ -132,3 +132,21 @@ jobs:
             installer-v1.3.1.zip
             telegram-bot-manager-nutgram.zip
             release-manifest.json
+
+      - name: Verify published baseline and retire superseded release entries
+        if: github.event_name == 'push' && env.RELEASE_VERSION_INPUT == '1.0.6' && env.RELEASE_CHANNEL_INPUT == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/releases/latest" > "$RUNNER_TEMP/baseline-release.json"
+          jq -e '.tag_name == "v1.0.6" and (.draft == false) and (.prerelease == false)' "$RUNNER_TEMP/baseline-release.json"
+          for file in installer-v1.3.1.php installer-v1.3.1.zip telegram-bot-manager-nutgram.zip release-manifest.json; do
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg f "$file" --arg d "$digest" 'any(.assets[]; .name==$f and .digest==$d and .state=="uploaded")' "$RUNNER_TEMP/baseline-release.json"
+          done
+          # Explicit release IDs from the inventory before promotion. Git refs are retained.
+          for id in 476130216 476117682 476101994 476095943 475644852 474916933 474875175 473193524 471488684 470861575 470622401 472694752 469293054 469975811 470619350 471786008 470871757 469294448; do
+            gh api --method DELETE "$repo/releases/$id"
+          done
