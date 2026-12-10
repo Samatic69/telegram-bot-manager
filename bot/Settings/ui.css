@@ -5,3 +5,16 @@ a{color:#315eea}button,input,select,textarea{font:inherit}button,.btn,[type=subm
 @keyframes tm-enter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}main,.page,.card,form{animation:tm-enter .28s ease both}
 @media(max-width:640px){body{padding:14px!important}main,.container{width:100%!important;max-width:100%!important;margin:0 auto!important}.card,.panel{padding:18px!important}button,.btn,[type=submit]{width:100%;min-height:48px}table{font-size:.9rem}th,td{padding:9px!important;overflow-wrap:anywhere}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* Shared settings actions and surfaces, including compact phone layouts. */
+.tm-actions{display:flex;flex-wrap:wrap;gap:.65rem;margin-top:1rem}
+.action-button:is(.save,.refresh,.exit){display:inline-flex;align-items:center;justify-content:center;gap:.4em;min-height:44px;padding:.55rem 1.25rem;border:0;border-radius:12px;color:white!important;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}
+.action-button.save{background:#187644!important}.action-button.refresh{background:#195cc7!important}.action-button.exit{background:#505e72!important}
+:where(button,a,select,input):focus-visible{outline:3px solid #7356bd;outline-offset:3px}
+.tm-preferences label{display:block;font-weight:700;margin-bottom:.4rem}
+.tm-preferences select{padding:.5rem .75rem;background:white;color:var(--tm-ink);border:1px solid #aebccd}
+.tm-update h1,.page .top h1{font-size:clamp(1.35rem,4vw,2rem);line-height:1.55}
+.tm-update nav,.tm-update article,.tm-preferences{margin:.85rem 0;padding:1rem}
+.tm-update article,.tm-update nav{border:1px solid var(--tm-line);border-radius:14px}
+.tm-update button[name=action],.page .primary{background:#195cc7;color:white;border:0;padding:.6rem 1.1rem}
+@media(max-width:640px){.tm-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr))}.tm-actions>*{width:100%}.tm-preferences select{width:100%}.tm-update{overflow-wrap:anywhere}}

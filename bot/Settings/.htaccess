@@ -5,3 +5,10 @@ Options -Indexes
 <FilesMatch "\.(log|cache|bak|tmp)$">
     Require all denied
 </FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{REQUEST_FILENAME} ^(.*/)Update\.php$
+    RewriteCond %1UpdatePanel.php -f
+    RewriteRule ^Update\.php$ UpdatePanel.php [L]
+</IfModule>

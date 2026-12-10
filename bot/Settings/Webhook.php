@@ -133,7 +133,7 @@ $lastErrorDate = (int)($info['last_error_date'] ?? 0);
     code{direction:ltr;unicode-bidi:embed;overflow-wrap:anywhere}.hint{font-size:.9rem;color:#59657a}.footer{margin-top:18px}
     @media(max-width:560px){body{padding:12px}.card{padding:18px}.row{display:block}.value{max-width:100%;text-align:right;direction:ltr;margin-top:4px}h1{font-size:1.3rem}}
   </style>
-  <link rel="stylesheet" href="ui.css?v=1.0.5">
+  <link rel="stylesheet" href="ui.css?v=rc4">
 </head>
 <body><main>
   <section class="card">
@@ -155,7 +155,7 @@ $lastErrorDate = (int)($info['last_error_date'] ?? 0);
       <input type="hidden" name="csrf" value="<?=htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8')?>">
       <button class="secondary" name="action" value="check">بررسی دوباره</button>
       <button name="action" value="set">تنظیم و اصلاح وب‌هوک</button>
-      <a class="button secondary" href="Dashboard.php">بازگشت به پنل</a>
+      <a class="button secondary action-button exit" href="Dashboard.php">بازگشت به پنل</a>
     </form>
   </section>
   <p class="hint footer">پس از اصلاح، در گفت‌وگوی خصوصی ربات <code>/start</code> بفرستید. ورود مدیر به دریافت این پیام از وب‌هوک وابسته نیست؛ اما برای دریافت پیام‌های جدید ربات، وب‌هوک باید سالم باشد.</p>

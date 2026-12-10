@@ -252,7 +252,7 @@ $users = $db['users'];
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>مدیریت کاربران</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.rtl.min.css" rel="stylesheet">
-  <link rel="stylesheet" href="ui.css?v=1.0.5">
+  <link rel="stylesheet" href="ui.css?v=rc4">
 </head>
 <body class="bg-light">
 <div class="container py-4">
