@@ -172,6 +172,20 @@ final class MessageTheme
             . self::esc($reason);
     }
 
+    public static function downloadStatusKeyboard(string $jobId): array
+    {
+        return ['inline_keyboard' => [[
+            ['text' => '🔄 بررسی وضعیت', 'callback_data' => "status:{$jobId}"],
+        ]]];
+    }
+
+    public static function downloadRetryKeyboard(string $jobId): array
+    {
+        return ['inline_keyboard' => [[
+            ['text' => '↻ تلاش دوباره', 'callback_data' => "retry:{$jobId}"],
+        ]]];
+    }
+
     public static function confirmationExpired(string $name): string
     {
         return "⏱ مهلت تأیید این درخواست به پایان رسید.\n"

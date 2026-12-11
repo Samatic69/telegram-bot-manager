@@ -18,4 +18,21 @@ if (($expired['inline_keyboard'][0][0]['callback_data'] ?? '') !== 'expired:job-
     throw new RuntimeException('Expired confirmation keyboard must not submit an accept callback.');
 }
 
-echo "link progress and expiry states verified\n";
+$status = MessageTheme::downloadStatusKeyboard('job-123');
+if (($status['inline_keyboard'][0][0]['callback_data'] ?? '') !== 'status:job-123') {
+    throw new RuntimeException('Accepted jobs must expose a status/recovery action.');
+}
+$retry = MessageTheme::downloadRetryKeyboard('job-123');
+if (($retry['inline_keyboard'][0][0]['callback_data'] ?? '') !== 'retry:job-123') {
+    throw new RuntimeException('Failed jobs must expose a retry action.');
+}
+$delete = MessageTheme::deleteKeyboard('job-123');
+if (($delete['inline_keyboard'][0][0]['callback_data'] ?? '') !== 'delete:job-123') {
+    throw new RuntimeException('Completed jobs must expose a delete action.');
+}
+$queued = MessageTheme::downloadQueued('movie.mp4', 100 * 1048576);
+if (!str_contains($queued, 'در صف دریافت') || !str_contains($queued, '100.00 مگابایت')) {
+    throw new RuntimeException('The original confirmation card must become a clear queued state.');
+}
+
+echo "link progress, queue controls, and expiry states verified\n";

@@ -41,14 +41,27 @@ final class SafeMessenger
     }
 
     /** Best-effort, short-timeout edit used for download progress updates. */
-    public function editProgressMessage(int $chatId, int $messageId, string $text): array
+    public function editProgressMessage(int $chatId, int $messageId, string $text, array $replyMarkup = []): array
     {
         $res = $this->handler->editMessageTextQuick($chatId, $messageId, $text, [
             'disable_web_page_preview' => true,
-            'reply_markup' => ['inline_keyboard' => []],
+            'reply_markup' => $replyMarkup,
         ]);
         if (empty($res['ok']) && !str_contains((string)($res['description'] ?? ''), 'message is not modified')) {
             $this->logger->warning('progress_message_edit_failed', [
+                'chat_id' => $chatId,
+                'message_id' => $messageId,
+                'error' => $res['description'] ?? ($res['error'] ?? 'unknown'),
+            ]);
+        }
+        return $res;
+    }
+
+    public function editMessageReplyMarkup(int $chatId, int $messageId, array $replyMarkup): array
+    {
+        $res = $this->handler->editMessageReplyMarkupQuick($chatId, $messageId, $replyMarkup);
+        if (empty($res['ok']) && !str_contains((string)($res['description'] ?? ''), 'message is not modified')) {
+            $this->logger->warning('edit_message_reply_markup_failed', [
                 'chat_id' => $chatId,
                 'message_id' => $messageId,
                 'error' => $res['description'] ?? ($res['error'] ?? 'unknown'),

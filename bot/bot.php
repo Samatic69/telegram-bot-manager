@@ -60,7 +60,7 @@ try {
                 $queue->addItems($items);
                 foreach ($items as $id => $item) {
                     $logger->info('job_confirmed', ['job_id'=>(string)$id]);
-                    $callbacks->showQueued($item);
+                    $callbacks->showQueued(array_merge($item, ['_job_id'=>(string)$id]));
                 }
                 $notice='در صف پردازش ثبت شد';
             } catch (DomainException $e) { $notice=$e->getMessage(); } finally { fclose($lock); }

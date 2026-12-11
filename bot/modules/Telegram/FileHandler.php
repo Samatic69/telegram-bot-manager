@@ -154,7 +154,7 @@ final class TelegramFileHandler
             'size_known' => $size > 0,
             'mime' => $mime,
         ]);
-        return ['name'=>$name, 'size'=>$size, 'mime'=>$mime, 'url'=>$url, 'dims'=>null];
+        return ['name'=>$name, 'size'=>$size, 'mime'=>$mime, 'url'=>$url, 'dims'=>null, 'resume_validator'=>$probe['resume_validator'] ?? null];
     }
 
     private function safeUrlForLog(string $url): string
@@ -201,19 +201,9 @@ final class TelegramFileHandler
      */
     private function queueSingleLink(array $msg, int $uid, string $url): void
     {
-        $sent = $this->messenger->sendMessage(
-            $uid,
-            "🔎 لینک دریافت شد.\nدر حال بررسی حجم و نوع فایل؛ دانلود تا تأیید شما شروع نمی‌شود."
-        );
-        $confirmMid = (int)($sent['result']['message_id'] ?? 0);
-        if ($confirmMid <= 0) {
-            $this->logger->error('link_status_message_failed', ['user_id'=>$uid, 'url'=>$this->safeUrlForLog($url)]);
-            return;
-        }
-
         $info = $this->getLinkInfo($url);
         if (!$info) {
-            $this->messenger->editMessageText($uid, $confirmMid, "❌ لینک قابل بررسی نیست.\nلطفاً نشانی مستقیم و عمومی فایل را دوباره ارسال کنید.");
+            $this->messenger->sendMessage($uid, "❌ لینک قابل بررسی نیست.\nلطفاً نشانی مستقیم و عمومی فایل را دوباره ارسال کنید.");
             return;
         }
 
@@ -223,9 +213,8 @@ final class TelegramFileHandler
 
         $limitPr = ((int)$this->settings->get('log.size_file_pr', 200)) * 1024 * 1024;
         if ($size > 0 && $size > $limitPr) {
-            $this->messenger->editMessageText(
+            $this->messenger->sendMessage(
                 $uid,
-                $confirmMid,
                 "❌ حجم این لینک از حد مجاز بزرگ‌تر است.\n" .
                 "حجم تقریبی: " . MessageTheme::sizeMB($size)
             );
@@ -256,22 +245,28 @@ final class TelegramFileHandler
 
             'src_chat_id'        => $uid,
             'src_message_id'     => $srcMid,
-            'confirm_message_id' => $confirmMid,
+            'confirm_message_id' => 0,
 
             'url'                => $url,
+            'resume_validator'   => $info['resume_validator'] ?? null,
             'ts'                 => date('Y-m-d H:i:s'),
             'confirm_expires_at' => time() + max(1, (int)$this->settings->get('log.ttl_forwarding', 1440)) * 60,
         ];
         $this->queue->put($jobId, $jobData);
-        $edited = $this->messenger->editMessageText($uid, $confirmMid, $text, [
+        $sent = $this->messenger->sendMessage($uid, $text, [
             'reply_markup'=>MessageTheme::confirmKeyboard($jobId),
             'disable_web_page_preview'=>true,
         ]);
-        if (empty($edited['ok'])) {
+        $confirmMid = (int)($sent['result']['message_id'] ?? 0);
+        if (empty($sent['ok']) || $confirmMid <= 0) {
             $this->queue->del($jobId);
             $this->logger->error('link_confirmation_message_failed', ['job_id'=>$jobId, 'user_id'=>$uid]);
             return;
         }
+        $this->queue->update($jobId, static function (array $job) use ($confirmMid): array {
+            $job['confirm_message_id'] = $confirmMid;
+            return $job;
+        });
 
         $this->logger->info('link_awaiting_confirmation', [
             'job'          => $jobId,

@@ -139,6 +139,15 @@ final class MessageHandler
         return $this->request('editMessageText', $params, 2);
     }
 
+    public function editMessageReplyMarkupQuick(int $chatId, int $messageId, array $replyMarkup): array
+    {
+        return $this->request('editMessageReplyMarkup', [
+            'chat_id' => $chatId,
+            'message_id' => $messageId,
+            'reply_markup' => $replyMarkup,
+        ], 2);
+    }
+
     public function answerCallbackQuery(string $callbackQueryId, string $text = '', array $opts = []): array
     {
         $params = array_merge([

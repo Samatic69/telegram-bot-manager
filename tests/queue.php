@@ -28,8 +28,7 @@ $counts=$q->counts();
 check((int)$counts['delivered']===1 && (int)$counts['failed']===1 && !$q->runOne($handler));
 $q->addItems(['c'=>['name'=>'third']]);
 $db->exec("UPDATE items SET state='running',changed=".time()." WHERE id='c'");
-check(!$q->runOne($handler));
-$db->exec("UPDATE items SET changed=0 WHERE id='c'");
+// Holding the OS lock proves no worker is active; a persisted running row is an orphan.
 check($q->runOne($handler));
 $q->addItems(['d'=>['name'=>'fourth']]);
 $db->exec("UPDATE items SET state='running',changed=0,attempts=3 WHERE id='d'");

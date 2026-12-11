@@ -5,7 +5,8 @@ final class WorkQueue
 {
     private PDO $db;
     private string $dir;
-    public const LEASE_SECONDS = 300;
+    // dispatch.lock is the authority for live execution. Once this process owns
+    // the lock, a persisted `running` record can only be an interrupted request.
     private const MAX_CRASH_RECOVERIES = 3;
     private const MAX_ACTIVE_ITEMS = 500;
 
@@ -55,6 +56,23 @@ final class WorkQueue
     public function recent(): array
     {
         return $this->db->query('SELECT id,label,state,error,payload,changed FROM items ORDER BY changed DESC,rowid DESC LIMIT 50')->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function getJob(string $id): ?array
+    {
+        $stmt = $this->db->prepare('SELECT id,payload,state,error,changed,attempts FROM items WHERE id=?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) return null;
+        $payload = json_decode((string)$row['payload'], true);
+        return [
+            'id' => (string)$row['id'],
+            'payload' => is_array($payload) ? $payload : [],
+            'state' => (string)$row['state'],
+            'error' => (string)$row['error'],
+            'changed' => (int)$row['changed'],
+            'attempts' => (int)$row['attempts'],
+        ];
     }
 
     public function counts(): array
@@ -107,7 +125,12 @@ final class WorkQueue
             if (!$row) return false;
             $now = time();
             if ($row['state'] === 'retry_wait' && $now < (int)$row['changed']) return false;
-            if ($row['state'] === 'running' && $now - (int)$row['changed'] < self::LEASE_SECONDS) return false;
+            // We already own dispatch.lock here. A live queue worker must own the
+            // same OS lock, so a persisted `running` row is an orphan left by a
+            // killed PHP request and can be recovered immediately.
+            if ($row['state'] === 'running') {
+                $logger?->warning('job_orphan_recovered', ['job_id'=>(string)$row['id'], 'age_seconds'=>max(0, $now - (int)$row['changed']), 'source'=>$source]);
+            }
             $id = (string)$row['id'];
             $attempts = (int)$row['attempts'];
             $payload = json_decode((string)$row['payload'], true, 512, JSON_THROW_ON_ERROR);
@@ -117,7 +140,7 @@ final class WorkQueue
                 $this->db->prepare("UPDATE items SET state='failed',error=?,changed=? WHERE id=?")
                     ->execute(['پردازش چند بار متوقف شد؛ از پنل دوباره به صف اضافه کنید.', $now, $id]);
                 $logger?->error('job_failed', ['reason'=>'interrupted'] + $context);
-                $handler->showFailed($payload, 'پردازش چند بار متوقف شد؛ از پنل دوباره به صف اضافه کنید.');
+                $handler->showFailed(array_merge($payload, ['_job_id'=>$id]), 'پردازش چند بار متوقف شد؛ برای تلاش دوباره دکمه را بزنید.');
                 return true;
             }
             $this->db->prepare("UPDATE items SET state='running',error='',changed=?,attempts=attempts+1 WHERE id=?")
@@ -137,14 +160,14 @@ final class WorkQueue
                         ->execute([$e->getMessage(), time() + 15 * ($attempts + 1), $id]);
                     $retrySeconds = 15 * ($attempts + 1);
                     $logger?->warning('job_retry_scheduled', ['reason'=>'delivery_retry','retry_seconds'=>$retrySeconds] + $context);
-                    $handler->showRetryScheduled($payload, $retrySeconds);
+                    $handler->showRetryScheduled(array_merge($payload, ['_job_id'=>$id]), $retrySeconds);
                     return true;
                 }
                 $message = $e instanceof DomainException || $e instanceof UnexpectedValueException ? $e->getMessage() : 'خطای داخلی پردازش؛ گزارش خطا را بررسی کنید.';
                 error_log('queue '.$id.' '.get_class($e));
                 $this->db->prepare("UPDATE items SET state='failed',error=?,changed=? WHERE id=?")->execute([$message, time(), $id]);
                 $logger?->error('job_failed', ['reason'=>$e instanceof DomainException ? 'access_or_input' : 'processing_error'] + $context);
-                $handler->showFailed($payload, $message);
+                $handler->showFailed(array_merge($payload, ['_job_id'=>$id]), $message);
             } finally {
                 $logger?->debug('queue_step_finished', ['elapsed_ms'=>(int)((hrtime(true)-$start)/1000000)] + $context);
             }

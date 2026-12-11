@@ -54,7 +54,7 @@ final class FileDownloader
         ], $maxBytes, $progress);
     }
 
-    public function downloadUrl(string $url, string $savePath, ?int $maxBytes = null, ?callable $progress = null, ?string $jobId = null): bool
+    public function downloadUrl(string $url, string $savePath, ?int $maxBytes = null, ?callable $progress = null, ?string $jobId = null, ?array $resumeValidator = null, ?int $expectedBytes = null): bool
     {
         $resolve = RemoteUrlGuard::curlResolve($url);
         if ($resolve === null) {
@@ -70,7 +70,7 @@ final class FileDownloader
             'type' => 'http',
             'resolve' => $resolve,
             'job_id' => $jobId,
-        ], $maxBytes, $progress);
+        ], $maxBytes, $progress, $resumeValidator, $expectedBytes);
     }
 
     /**
@@ -146,8 +146,22 @@ final class FileDownloader
             'size' => max(0, $size),
             'mime' => trim(explode(';', (string)($headers['content-type'] ?? 'application/octet-stream'))[0]) ?: 'application/octet-stream',
             'name' => $this->filenameFromHeaders($headers),
+            'resume_validator' => $this->resumeValidator($headers),
             'http' => $status,
         ];
+    }
+
+    private function resumeValidator(array $headers): ?array
+    {
+        $etag = trim((string)($headers['etag'] ?? ''));
+        if ($etag !== '' && !str_starts_with($etag, 'W/') && !preg_match('/[\r\n]/', $etag)) {
+            return ['header' => 'ETag', 'value' => $etag];
+        }
+        $modified = trim((string)($headers['last-modified'] ?? ''));
+        if ($modified !== '' && !preg_match('/[\r\n]/', $modified)) {
+            return ['header' => 'Last-Modified', 'value' => $modified];
+        }
+        return null;
     }
 
     private function headerSize(array $headers): int
@@ -175,7 +189,7 @@ final class FileDownloader
         return substr($name, 0, 180);
     }
 
-    private function streamDownload(string $url, string $savePath, array $context, ?int $maxBytes = null, ?callable $progress = null): bool
+    private function streamDownload(string $url, string $savePath, array $context, ?int $maxBytes = null, ?callable $progress = null, ?array $resumeValidator = null, ?int $expectedBytes = null): bool
     {
         $t0 = microtime(true);
 
@@ -190,17 +204,25 @@ final class FileDownloader
             }
         }
 
-        if (is_file($savePath)) {
-            @unlink($savePath);
-        }
+        $validatorHeader = (string)($resumeValidator['header'] ?? '');
+        $validatorValue = trim((string)($resumeValidator['value'] ?? ''));
+        $canResume = ($context['type'] ?? '') === 'http'
+            && empty($context['resume_disabled'])
+            && in_array($validatorHeader, ['ETag', 'Last-Modified'], true)
+            && $validatorValue !== ''
+            && !preg_match('/[\r\n]/', $validatorValue);
+        $offset = $canResume && is_file($savePath) ? (int)(filesize($savePath) ?: 0) : 0;
+        if ($offset > 0 && $expectedBytes !== null && $expectedBytes > 0 && $offset >= $expectedBytes) $offset = 0;
+        if ($offset === 0 && is_file($savePath)) @unlink($savePath);
 
-        $fh = @fopen($savePath, 'wb');
+        $fh = @fopen($savePath, $offset > 0 ? 'ab' : 'wb');
         if ($fh === false) {
             $this->logger->error('download_fopen_failed', [
                 'path' => $savePath,
             ] + $context);
             return false;
         }
+        @stream_set_write_buffer($fh, 0);
 
         if (function_exists('set_time_limit')) {
             @set_time_limit(0);
@@ -211,6 +233,11 @@ final class FileDownloader
         $progressFailureLogged = false;
         $writeFailed = false;
         $tooLarge = false;
+        $responseHeaders = [];
+        $responseStatus = 0;
+        $contentRangeStart = null;
+        $contentRangeTotal = null;
+        $resumeRejected = false;
 
         $ch = curl_init($url);
         if ($ch === false) {
@@ -229,13 +256,42 @@ final class FileDownloader
             CURLOPT_PROTOCOLS      => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_RESOLVE        => $context['resolve'] ?? (RemoteUrlGuard::curlResolve($url) ?? []),
             CURLOPT_USERAGENT      => 'S3TLBot/1.0 (+FileDownloader)',
-            CURLOPT_WRITEFUNCTION  => function ($ch, string $chunk) use ($fh, &$writtenTotal, &$tooLarge, $maxBytes, $progress, $t0, &$lastProgress, &$writeFailed, &$progressFailureLogged, $context): int {
+            CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$responseHeaders, &$responseStatus, &$contentRangeStart, &$contentRangeTotal): int {
+                $length = strlen($line);
+                if (preg_match('~^HTTP/\S+\s+(\d{3})~i', $line, $match)) {
+                    $responseStatus = (int)$match[1];
+                    $responseHeaders = [];
+                    $contentRangeStart = null;
+                    $contentRangeTotal = null;
+                } elseif (str_contains($line, ':')) {
+                    [$key, $value] = explode(':', $line, 2);
+                    $key = strtolower(trim($key));
+                    $responseHeaders[$key] = trim($value);
+                    if ($key === 'content-range' && preg_match('~^bytes\s+(\d+)-(\d+)/(\d+|\*)$~i', trim($value), $range)) {
+                        $contentRangeStart = (int)$range[1];
+                        $contentRangeTotal = $range[3] === '*' ? null : (int)$range[3];
+                    }
+                }
+                return $length;
+            },
+            CURLOPT_WRITEFUNCTION  => function ($ch, string $chunk) use ($fh, &$writtenTotal, &$tooLarge, $maxBytes, $progress, $t0, &$lastProgress, &$writeFailed, &$progressFailureLogged, $context, $offset, &$responseStatus, &$contentRangeStart, &$responseHeaders, $canResume, $validatorHeader, $validatorValue, &$resumeRejected): int {
                 $len = strlen($chunk);
                 if ($len === 0) {
                     return 0;
                 }
 
-                if ($maxBytes !== null && ($writtenTotal + $len) > $maxBytes) {
+                if ($offset > 0) {
+                    $responseValidator = (string)($responseHeaders[strtolower($validatorHeader)] ?? '');
+                    if ($responseStatus !== 206 || $contentRangeStart !== $offset || ($responseValidator !== '' && !hash_equals($validatorValue, $responseValidator))) {
+                        $resumeRejected = true;
+                        return 0;
+                    }
+                } elseif ($canResume && $responseStatus === 206 && $contentRangeStart !== 0) {
+                    $resumeRejected = true;
+                    return 0;
+                }
+
+                if ($maxBytes !== null && ($offset + $writtenTotal + $len) > $maxBytes) {
                     $tooLarge = true;
                     return 0;
                 }
@@ -248,10 +304,14 @@ final class FileDownloader
 
                 $writtenTotal += $written;
                 $writeFailed = $written !== $len;
+                if (!fflush($fh)) {
+                    $writeFailed = true;
+                    return 0;
+                }
                 $now = microtime(true);
                 if ($progress !== null && $now - $lastProgress >= 2.0) {
                     try {
-                        $progress($writtenTotal, (int) round(($now - $t0) * 1000));
+                        $progress($offset + $writtenTotal, (int) round(($now - $t0) * 1000));
                     } catch (\Throwable $progressError) {
                         if (!$progressFailureLogged) {
                             $this->logger->warning('download_progress_checkpoint_failed', ['error'=>$progressError->getMessage()] + $context);
@@ -263,6 +323,9 @@ final class FileDownloader
                 return (int)$written;
             },
         ]);
+        if ($offset > 0) {
+            curl_setopt($ch, CURLOPT_HTTPHEADER, ['Range: bytes=' . $offset . '-', 'If-Range: ' . $validatorValue]);
+        }
 
         $ok   = curl_exec($ch);
         $err  = curl_error($ch);
@@ -284,7 +347,7 @@ final class FileDownloader
 
         if ($progress !== null) {
             try {
-                $progress($writtenTotal, $elapsedMs);
+                $progress($offset + $writtenTotal, $elapsedMs);
             } catch (\Throwable $progressError) {
                 if (!$progressFailureLogged) {
                     $this->logger->warning('download_progress_checkpoint_failed', ['error'=>$progressError->getMessage()] + $context);
@@ -294,14 +357,25 @@ final class FileDownloader
         }
         $safeUrl = $this->safeUrlForLog($url);
 
-        if ($ok === false || $no !== 0) {
+        $responseValidator = (string)($responseHeaders[strtolower($validatorHeader)] ?? '');
+        if ($offset > 0 && ($code === 200 || ($code === 206 && ($contentRangeStart !== $offset || ($responseValidator !== '' && !hash_equals($validatorValue, $responseValidator)))))) {
+            $resumeRejected = true;
+        }
+        if ($resumeRejected && $offset > 0) {
             @unlink($savePath);
+            $this->logger->warning('download_resume_rejected_restart', ['offset'=>$offset, 'http'=>$code] + $context);
+            $context['resume_disabled'] = true;
+            return $this->streamDownload($url, $savePath, $context, $maxBytes, $progress, null, $expectedBytes);
+        }
+
+        if ($ok === false || $no !== 0) {
+            if (!$canResume || $tooLarge || $code < 200 || $code >= 300) @unlink($savePath);
             $this->logger->error('download_curl_failed', [
                 'url'        => $safeUrl,
                 'errno'      => $no,
                 'error'      => $err,
                 'http'       => $code,
-                'written'    => $writtenTotal,
+                'written'    => $offset + $writtenTotal,
                 'limit_exceeded' => $tooLarge,
                 'write_failed' => $writeFailed,
                 'elapsed_ms' => $elapsedMs,
@@ -315,18 +389,25 @@ final class FileDownloader
             $this->logger->error('download_http_error', [
                 'url'        => $safeUrl,
                 'http'       => $code,
-                'written'    => $writtenTotal,
+                'written'    => $offset + $writtenTotal,
                 'elapsed_ms' => $elapsedMs,
                 'curl_info'  => $info,
             ] + $context);
             return false;
         }
 
-        if ($writtenTotal <= 0) {
+        $finalBytes = $offset + $writtenTotal;
+        $expectedFinal = ($offset > 0 || $code === 206)
+            ? ($contentRangeTotal ?? $expectedBytes)
+            : ($expectedBytes ?? (int)($responseHeaders['content-length'] ?? 0));
+        $invalidPartialResponse = $code === 206
+            && ($contentRangeStart !== 0 && $offset === 0 || $expectedFinal <= 0 || $finalBytes !== $expectedFinal);
+        if ($finalBytes <= 0 || ($expectedFinal > 0 && $finalBytes !== $expectedFinal) || $invalidPartialResponse) {
             @unlink($savePath);
             $this->logger->warning('download_zero', [
                 'url'        => $safeUrl,
-                'written'    => $writtenTotal,
+                'written'    => $finalBytes,
+                'expected'   => $expectedFinal,
                 'elapsed_ms' => $elapsedMs,
                 'curl_info'  => $info,
             ] + $context);
@@ -337,7 +418,7 @@ final class FileDownloader
 
         $this->logger->debug('download_success', [
             'url'               => $safeUrl,
-            'bytes'             => $writtenTotal,
+            'bytes'             => $finalBytes,
             'path'              => $savePath,
             'elapsed_ms'        => $elapsedMs,
             'speed_bytes_per_s' => $speed,
