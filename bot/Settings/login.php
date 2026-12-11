@@ -318,7 +318,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($security->verifyOtp($otpKey, $otp)) {
             if ($setupPending!==null) {
                 if ($setupPending['owner']!==$id || file_put_contents($rootDir.'/tmp/installed.lock','installed',LOCK_EX)===false) exit('ثبت نهایی نصب انجام نشد.');
-                foreach (['setup-key.php','setup-seen','setup-pending.php'] as $name) unlink($rootDir.'/tmp/'.$name);
+                foreach (['setup-key.php','setup-seen','setup-pending.php'] as $name) {
+                    $setupPath = $rootDir.'/tmp/'.$name;
+                    if (is_file($setupPath) && !@unlink($setupPath) && is_file($setupPath)) {
+                        error_log('Setup cleanup failed: '.$name);
+                    }
+                }
             }
             session_regenerate_id(true);
             $_SESSION['is_authenticated'] = true;

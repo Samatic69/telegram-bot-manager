@@ -5,7 +5,7 @@ final class WorkQueue
 {
     private PDO $db;
     private string $dir;
-    private const LEASE_SECONDS = 300;
+    public const LEASE_SECONDS = 300;
     private const MAX_CRASH_RECOVERIES = 3;
     private const MAX_ACTIVE_ITEMS = 500;
 
@@ -54,7 +54,7 @@ final class WorkQueue
 
     public function recent(): array
     {
-        return $this->db->query('SELECT id,label,state,error FROM items ORDER BY changed DESC,rowid DESC LIMIT 50')->fetchAll(PDO::FETCH_ASSOC);
+        return $this->db->query('SELECT id,label,state,error,payload,changed FROM items ORDER BY changed DESC,rowid DESC LIMIT 50')->fetchAll(PDO::FETCH_ASSOC);
     }
 
     public function counts(): array

@@ -53,7 +53,7 @@ final class FileDownloader
         ], $maxBytes);
     }
 
-    public function downloadUrl(string $url, string $savePath, ?int $maxBytes = null): bool
+    public function downloadUrl(string $url, string $savePath, ?int $maxBytes = null, ?callable $progress = null, ?string $jobId = null): bool
     {
         $resolve = RemoteUrlGuard::curlResolve($url);
         if ($resolve === null) {
@@ -68,10 +68,11 @@ final class FileDownloader
         return $this->streamDownload($url, $savePath, [
             'type' => 'http',
             'resolve' => $resolve,
-        ], $maxBytes);
+            'job_id' => $jobId,
+        ], $maxBytes, $progress);
     }
 
-    private function streamDownload(string $url, string $savePath, array $context, ?int $maxBytes = null): bool
+    private function streamDownload(string $url, string $savePath, array $context, ?int $maxBytes = null, ?callable $progress = null): bool
     {
         $t0 = microtime(true);
 
@@ -103,6 +104,8 @@ final class FileDownloader
         }
 
         $writtenTotal = 0;
+        $lastProgress = $t0;
+        $writeFailed = false;
         $tooLarge = false;
 
         $ch = curl_init($url);
@@ -122,7 +125,7 @@ final class FileDownloader
             CURLOPT_PROTOCOLS      => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_RESOLVE        => $context['resolve'] ?? (RemoteUrlGuard::curlResolve($url) ?? []),
             CURLOPT_USERAGENT      => 'S3TLBot/1.0 (+FileDownloader)',
-            CURLOPT_WRITEFUNCTION  => function ($ch, string $chunk) use ($fh, &$writtenTotal, &$tooLarge, $maxBytes): int {
+            CURLOPT_WRITEFUNCTION  => function ($ch, string $chunk) use ($fh, &$writtenTotal, &$tooLarge, $maxBytes, $progress, $t0, &$lastProgress, &$writeFailed): int {
                 $len = strlen($chunk);
                 if ($len === 0) {
                     return 0;
@@ -135,10 +138,17 @@ final class FileDownloader
 
                 $written = fwrite($fh, $chunk);
                 if ($written === false) {
+                    $writeFailed = true;
                     return 0;
                 }
 
-                $writtenTotal += (int)$written;
+                $writtenTotal += $written;
+                $writeFailed = $written !== $len;
+                $now = microtime(true);
+                if ($progress !== null && $now - $lastProgress >= 2.0) {
+                    $progress($writtenTotal, (int) round(($now - $t0) * 1000));
+                    $lastProgress = $now;
+                }
                 return (int)$written;
             },
         ]);
@@ -161,6 +171,9 @@ final class FileDownloader
 
         $elapsedMs = (int)round((microtime(true) - $t0) * 1000);
 
+        if ($progress !== null) {
+            $progress($writtenTotal, $elapsedMs);
+        }
         $safeUrl = $this->safeUrlForLog($url);
 
         if ($ok === false || $no !== 0) {
@@ -172,6 +185,7 @@ final class FileDownloader
                 'http'       => $code,
                 'written'    => $writtenTotal,
                 'limit_exceeded' => $tooLarge,
+                'write_failed' => $writeFailed,
                 'elapsed_ms' => $elapsedMs,
                 'curl_info'  => $info,
             ] + $context);

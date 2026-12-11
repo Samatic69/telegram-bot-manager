@@ -80,7 +80,7 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     writeSetting($configPath,$config);
     writeSetting($root.'/tmp/setup-pending.php',['owner'=>$id,'nonce'=>bin2hex(random_bytes(24))]);
     header('Location: Settings/login.php');exit;
- }catch(Throwable $e){$error=$e instanceof RuntimeException && get_class($e)===RuntimeException?$e->getMessage():'راه‌اندازی انجام نشد. تنظیمات و دسترسی پوشه‌ها را بررسی کنید.';}
+ }catch(Throwable $e){$error=$e instanceof RuntimeException && get_class($e)===RuntimeException::class?$e->getMessage():'راه‌اندازی انجام نشد. تنظیمات و دسترسی پوشه‌ها را بررسی کنید.';}
 }
 ?>
 <?php $allChecksPassed=!in_array(false,$checks,true); ?>

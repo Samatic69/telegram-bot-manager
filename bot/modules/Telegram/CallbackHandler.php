@@ -345,7 +345,12 @@ final class CallbackHandler
             $downloader=new FileDownloader($this->logger,(string)$this->settings->get('telegram.API_KEY',''));
             if ($url) {
                 if (!$this->isValidHttpUrl($url) || RemoteUrlGuard::curlResolve($url)===null) throw new DomainException('نشانی دانلود قابل دریافت امن نیست.');
-                $ok=$downloader->downloadUrl($url,$part,$max);
+                $recordProgress = static function (int $bytes, int $elapsedMs) use (&$job, $checkpoint): void {
+                    $job['download_progress'] = ['bytes' => $bytes, 'elapsed_ms' => $elapsedMs, 'recorded_at' => time()];
+                    $checkpoint($job);
+                };
+                $recordProgress(0, 0);
+                $ok=$downloader->downloadUrl($url,$part,$max,$recordProgress,$id);
             } else {
                 $ok=$downloader->downloadTo((string)$job['file_id'],$part,$max);
             }
