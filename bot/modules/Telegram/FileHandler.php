@@ -122,7 +122,7 @@ final class TelegramFileHandler
         return $out;
     }
 
-    /** Build cheap link metadata without making a network request in the webhook. */
+    /** Read useful remote metadata with a bounded, body-free HEAD/Range probe. */
     private function getLinkInfo(string $url): ?array
     {
         $parts = parse_url($url);
@@ -134,7 +134,27 @@ final class TelegramFileHandler
         $name = basename($path);
         if ($name === '' || $name === '/' || $name === '.') $name = 'link_' . date('Ymd_His') . '.bin';
         $name = preg_replace('/[^A-Za-z0-9._ -]/u', '_', $name) ?: 'download.bin';
-        return ['name'=>$name, 'size'=>0, 'mime'=>'application/octet-stream', 'url'=>$url, 'dims'=>null];
+
+        $probe = (new FileDownloader($this->logger, (string)$this->settings->get('telegram.API_KEY', '')))->probeUrl($url);
+        if (empty($probe['safe'])) return null;
+        $httpStatus = (int)($probe['http'] ?? 0);
+        // A safe origin may reject HEAD/Range while still supporting a normal
+        // GET. Do not reject it at preflight; let the user confirm and let the
+        // actual streamed GET decide. Redirects remain forbidden because the
+        // downloader intentionally does not follow them.
+        if ($httpStatus >= 300 && $httpStatus < 400) return null;
+        $metadataAvailable = $httpStatus >= 200 && $httpStatus < 300;
+        if ($metadataAvailable && !empty($probe['name'])) $name = (string)$probe['name'];
+        $size = $metadataAvailable ? max(0, (int)($probe['size'] ?? 0)) : 0;
+        $mime = $metadataAvailable ? (string)($probe['mime'] ?? 'application/octet-stream') : 'application/octet-stream';
+        $this->logger->info('link_metadata_probe', [
+            'url' => $this->safeUrlForLog($url),
+            'http' => (int)($probe['http'] ?? 0),
+            'size' => $size,
+            'size_known' => $size > 0,
+            'mime' => $mime,
+        ]);
+        return ['name'=>$name, 'size'=>$size, 'mime'=>$mime, 'url'=>$url, 'dims'=>null];
     }
 
     private function safeUrlForLog(string $url): string
@@ -159,9 +179,7 @@ final class TelegramFileHandler
         }
     }
 
-    /**
-     * صف‌بندی لینک‌ها برای کاربر (هر لینک به‌صورت خودکار وارد صف می‌شود)
-     */
+    /** Each direct URL gets a metadata preview and awaits the user's confirmation. */
     private function queueLinksForUser(array $msg, int $uid, array $urls): void
     {
         $myHost = $_SERVER['HTTP_HOST'] ?? '';
@@ -183,12 +201,19 @@ final class TelegramFileHandler
      */
     private function queueSingleLink(array $msg, int $uid, string $url): void
     {
+        $sent = $this->messenger->sendMessage(
+            $uid,
+            "🔎 لینک دریافت شد.\nدر حال بررسی حجم و نوع فایل؛ دانلود تا تأیید شما شروع نمی‌شود."
+        );
+        $confirmMid = (int)($sent['result']['message_id'] ?? 0);
+        if ($confirmMid <= 0) {
+            $this->logger->error('link_status_message_failed', ['user_id'=>$uid, 'url'=>$this->safeUrlForLog($url)]);
+            return;
+        }
+
         $info = $this->getLinkInfo($url);
         if (!$info) {
-            $this->messenger->sendMessage(
-                $uid,
-                "❌ خطا در دریافت اطلاعات لینک.\nلطفاً بعداً دوباره تلاش کنید."
-            );
+            $this->messenger->editMessageText($uid, $confirmMid, "❌ لینک قابل بررسی نیست.\nلطفاً نشانی مستقیم و عمومی فایل را دوباره ارسال کنید.");
             return;
         }
 
@@ -198,8 +223,9 @@ final class TelegramFileHandler
 
         $limitPr = ((int)$this->settings->get('log.size_file_pr', 200)) * 1024 * 1024;
         if ($size > 0 && $size > $limitPr) {
-            $this->messenger->sendMessage(
+            $this->messenger->editMessageText(
                 $uid,
+                $confirmMid,
                 "❌ حجم این لینک از حد مجاز بزرگ‌تر است.\n" .
                 "حجم تقریبی: " . MessageTheme::sizeMB($size)
             );
@@ -230,14 +256,22 @@ final class TelegramFileHandler
 
             'src_chat_id'        => $uid,
             'src_message_id'     => $srcMid,
-            'confirm_message_id' => 0,
+            'confirm_message_id' => $confirmMid,
 
             'url'                => $url,
             'ts'                 => date('Y-m-d H:i:s'),
+            'confirm_expires_at' => time() + max(1, (int)$this->settings->get('log.ttl_forwarding', 1440)) * 60,
         ];
         $this->queue->put($jobId, $jobData);
-        $sent = $this->messenger->sendMessage($uid, $text, ['reply_markup'=>MessageTheme::confirmKeyboard($jobId)]);
-        $confirmMid = (int)($sent['result']['message_id'] ?? 0);
+        $edited = $this->messenger->editMessageText($uid, $confirmMid, $text, [
+            'reply_markup'=>MessageTheme::confirmKeyboard($jobId),
+            'disable_web_page_preview'=>true,
+        ]);
+        if (empty($edited['ok'])) {
+            $this->queue->del($jobId);
+            $this->logger->error('link_confirmation_message_failed', ['job_id'=>$jobId, 'user_id'=>$uid]);
+            return;
+        }
 
         $this->logger->info('link_awaiting_confirmation', [
             'job'          => $jobId,
@@ -331,6 +365,7 @@ final class TelegramFileHandler
             'file_id'            => $fileId,
             'file_unique_id'     => $uniqueId,
             'ts'                 => date('Y-m-d H:i:s'),
+            'confirm_expires_at' => time() + max(1, (int)$this->settings->get('log.ttl_forwarding', 1440)) * 60,
         ];
         $this->queue->put($jobId, $jobData);
         $sent = $this->messenger->sendMessage($uid, $textPreview, ['reply_markup' => MessageTheme::confirmKeyboard($jobId)]);

@@ -159,6 +159,56 @@ final class CallbackHandler
         return DownloadLink::storedName($safe);
     }
 
+    private function bestEffortProgress(int $chatId, int $mid, string $text): void
+    {
+        if ($mid <= 0) return;
+        try {
+            $this->messenger->editProgressMessage($chatId, $mid, $text);
+        } catch (\Throwable $e) {
+            $this->logger->warning('progress_message_edit_exception', ['chat_id'=>$chatId, 'message_id'=>$mid, 'error'=>$e->getMessage()]);
+        }
+    }
+
+    private function progressReporter(array &$job, int $chatId, int $mid, string $name, int $totalBytes, callable $checkpoint): callable
+    {
+        $lastUiUpdate = 0.0;
+        return function (int $bytes, int $elapsedMs) use (&$job, $chatId, $mid, $name, $totalBytes, $checkpoint, &$lastUiUpdate): void {
+            $job['download_progress'] = ['bytes' => $bytes, 'elapsed_ms' => $elapsedMs, 'recorded_at' => time()];
+            $checkpoint($job);
+            $now = microtime(true);
+            if ($now - $lastUiUpdate < 5.0) return;
+            $lastUiUpdate = $now;
+            $this->bestEffortProgress($chatId, $mid, MessageTheme::downloadProgress($name, $bytes, $totalBytes > 0 ? $totalBytes : null));
+        };
+    }
+
+    public function showRetryScheduled(array $job, int $retrySeconds): void
+    {
+        $this->bestEffortProgress(
+            (int)($job['user'] ?? 0),
+            (int)($job['confirm_message_id'] ?? 0),
+            MessageTheme::downloadRetrying((string)($job['name'] ?? 'فایل'), (int)($job['download_progress']['bytes'] ?? 0), $retrySeconds)
+        );
+    }
+
+    public function showQueued(array $job): void
+    {
+        $this->bestEffortProgress(
+            (int)($job['user'] ?? 0),
+            (int)($job['confirm_message_id'] ?? 0),
+            MessageTheme::downloadQueued((string)($job['name'] ?? 'فایل'), (int)($job['size'] ?? 0))
+        );
+    }
+
+    public function showFailed(array $job, string $reason): void
+    {
+        $this->bestEffortProgress(
+            (int)($job['user'] ?? 0),
+            (int)($job['confirm_message_id'] ?? 0),
+            MessageTheme::downloadFailed((string)($job['name'] ?? 'فایل'), (int)($job['download_progress']['bytes'] ?? 0), $reason)
+        );
+    }
+
     /**
      * پیدا کردن نام ذخیره برای حذف
      */
@@ -206,12 +256,15 @@ final class CallbackHandler
             return;
         }
 
-        $this->messenger->editMessageText($chatId, $mid, '⏳ لینک تأیید شد؛ فایل در حال دریافت است.');
+        $name = (string)($job['name'] ?? 'فایل');
+        $totalBytes = (int)($job['size'] ?? 0);
         $storedName = $this->makeStoredName($jobId, (string)($job['name'] ?? 'file'));
         $path = $this->tmp->path('downloads', $storedName);
         $downloader = new FileDownloader($this->logger, (string)$this->settings->get('telegram.API_KEY', ''));
 
-        if (!$downloader->downloadUrl($url, $path, $limitBytes)) {
+        $progress = $this->progressReporter($job, $chatId, $mid, $name, $totalBytes, function (array $updated) use ($jobId): void { $this->queue->put($jobId, $updated); });
+        $progress(0, 0);
+        if (!$downloader->downloadUrl($url, $path, $limitBytes, $progress, $jobId)) {
             $this->messenger->editMessageText($chatId, $mid, '❌ دریافت فایل انجام نشد. لینک مستقیم دانلود را دوباره ارسال کنید.');
             $this->queue->put($jobId, array_merge($job, ['status' => 'failed']));
             return;
@@ -231,12 +284,14 @@ final class CallbackHandler
             return;
         }
 
-        $this->messenger->editMessageText($chatId, $mid, '⏳ فایل تأیید شد؛ در حال دریافت از تلگرام است.');
+        $name = (string)($job['name'] ?? 'فایل');
         $storedName = $this->makeStoredName($jobId, (string)($job['name'] ?? 'file'));
         $path = $this->tmp->path('downloads', $storedName);
         $downloader = new FileDownloader($this->logger, (string)$this->settings->get('telegram.API_KEY', ''));
 
-        if (!$downloader->downloadTo((string)($job['file_id'] ?? ''), $path, $limitPr)) {
+        $progress = $this->progressReporter($job, $chatId, $mid, $name, $size, function (array $updated) use ($jobId): void { $this->queue->put($jobId, $updated); });
+        $progress(0, 0);
+        if (!$downloader->downloadTo((string)($job['file_id'] ?? ''), $path, $limitPr, $progress, $jobId)) {
             $this->messenger->editMessageText($chatId, $mid, '❌ دریافت فایل از تلگرام انجام نشد.');
             $this->queue->put($jobId, array_merge($job, ['status' => 'failed']));
             return;
@@ -292,6 +347,14 @@ final class CallbackHandler
         if ($command==='accept') {
             $job=$this->queue->get($id);
             if (!$job || (int)$job['user']!==$actor) throw new DomainException('درخواست موجود نیست یا منقضی شده است.');
+            if ($this->confirmationExpired($job)) {
+                $job['status'] = 'expired';
+                $this->queue->put($id, $job);
+                $this->messenger->editMessageText($chat, $mid, MessageTheme::confirmationExpired((string)($job['name'] ?? 'فایل')), [
+                    'reply_markup' => MessageTheme::expiredKeyboard($id),
+                ]);
+                throw new DomainException('مهلت تأیید این درخواست به پایان رسیده است. فایل یا لینک را دوباره ارسال کنید.');
+            }
             return [$id=>array_merge($job,['user'=>$actor,'confirm_message_id'=>$mid])];
         }
         if ($command!=='accept_group') throw new DomainException('نوع درخواست معتبر نیست.');
@@ -303,6 +366,18 @@ final class CallbackHandler
             $items[$key]=array_merge($file,['user'=>$actor,'confirm_message_id'=>0,'group'=>$id,'src_chat_id'=>$chat,'src_message_id'=>(int)($file['src_message_id']??$data['source_mid']??0)]);
         }
         return $items;
+    }
+
+    private function confirmationExpired(array $job): bool
+    {
+        $expires = (int)($job['confirm_expires_at'] ?? 0);
+        if ($expires <= 0) {
+            $created = strtotime((string)($job['ts'] ?? ''));
+            if ($created === false) return true;
+            $ttl = max(1, (int)$this->settings->get('log.ttl_forwarding', 1440)) * 60;
+            $expires = $created + $ttl;
+        }
+        return time() >= $expires;
     }
 
     public function deliverItem(string $id,array $job,callable $checkpoint): string
@@ -343,16 +418,14 @@ final class CallbackHandler
         if (!is_file($path)) {
             $part=$path.'.part';
             $downloader=new FileDownloader($this->logger,(string)$this->settings->get('telegram.API_KEY',''));
+            $totalBytes=(int)($job['size']??0);
+            $recordProgress = $this->progressReporter($job,$chat,$mid,(string)($job['name']??$name),$totalBytes,$checkpoint);
+            $recordProgress(0, 0);
             if ($url) {
                 if (!$this->isValidHttpUrl($url) || RemoteUrlGuard::curlResolve($url)===null) throw new DomainException('نشانی دانلود قابل دریافت امن نیست.');
-                $recordProgress = static function (int $bytes, int $elapsedMs) use (&$job, $checkpoint): void {
-                    $job['download_progress'] = ['bytes' => $bytes, 'elapsed_ms' => $elapsedMs, 'recorded_at' => time()];
-                    $checkpoint($job);
-                };
-                $recordProgress(0, 0);
                 $ok=$downloader->downloadUrl($url,$part,$max,$recordProgress,$id);
             } else {
-                $ok=$downloader->downloadTo((string)$job['file_id'],$part,$max);
+                $ok=$downloader->downloadTo((string)$job['file_id'],$part,$max,$recordProgress,$id);
             }
             if (!$ok || !rename($part,$path)) throw new UnexpectedValueException('دریافت یا ذخیره فایل ناموفق بود. اتصال و فضای هاست را بررسی کنید.');
         }
@@ -531,6 +604,11 @@ final class CallbackHandler
 
             [$cmd, $arg] = array_pad(explode(':', $data, 2), 2, '');
 
+            if ($cmd === 'expired') {
+                if ($cbId !== '') $this->messenger->answerCallbackQuery($cbId, 'مهلت تأیید به پایان رسیده است؛ درخواست را دوباره ارسال کنید.');
+                return;
+            }
+
             // آلبوم
             if ($cmd === 'accept_group') {
                 $this->handleGroupAccept($cbId, $chatId, $mid, $arg, $actorId);
@@ -575,6 +653,16 @@ final class CallbackHandler
             }
             if ((int)($job['user'] ?? 0) !== $actorId || $actorId !== $chatId) {
                 $this->messenger->answerCallbackQuery($cbId, 'این عملیات متعلق به شما نیست');
+                return;
+            }
+
+            if ($cmd === 'accept' && $this->confirmationExpired($job)) {
+                $job['status'] = 'expired';
+                $this->queue->put($jobId, $job);
+                $this->messenger->answerCallbackQuery($cbId, 'مهلت تأیید تمام شده است.');
+                $this->messenger->editMessageText($chatId, $mid, MessageTheme::confirmationExpired((string)($job['name'] ?? 'فایل')), [
+                    'reply_markup' => MessageTheme::expiredKeyboard($jobId),
+                ]);
                 return;
             }
 

@@ -58,7 +58,10 @@ try {
                 $items = $callbacks->approvedItems($cb);
                 if ($queue->hasAny(array_keys($items))) throw new DomainException('این درخواست قبلاً ثبت شده است.');
                 $queue->addItems($items);
-                foreach (array_keys($items) as $id) $logger->info('job_confirmed', ['job_id'=>(string)$id]);
+                foreach ($items as $id => $item) {
+                    $logger->info('job_confirmed', ['job_id'=>(string)$id]);
+                    $callbacks->showQueued($item);
+                }
                 $notice='در صف پردازش ثبت شد';
             } catch (DomainException $e) { $notice=$e->getMessage(); } finally { fclose($lock); }
             $bot->answerCallbackQuery(callback_query_id: $cb['id'], text: $notice);

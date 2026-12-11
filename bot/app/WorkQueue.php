@@ -110,11 +110,14 @@ final class WorkQueue
             if ($row['state'] === 'running' && $now - (int)$row['changed'] < self::LEASE_SECONDS) return false;
             $id = (string)$row['id'];
             $attempts = (int)$row['attempts'];
+            $payload = json_decode((string)$row['payload'], true, 512, JSON_THROW_ON_ERROR);
+            if (!is_array($payload)) $payload = [];
             $context = ['job_id'=>$id, 'attempt'=>$attempts + 1, 'source'=>$source];
             if ($attempts >= self::MAX_CRASH_RECOVERIES) {
                 $this->db->prepare("UPDATE items SET state='failed',error=?,changed=? WHERE id=?")
                     ->execute(['پردازش چند بار متوقف شد؛ از پنل دوباره به صف اضافه کنید.', $now, $id]);
                 $logger?->error('job_failed', ['reason'=>'interrupted'] + $context);
+                $handler->showFailed($payload, 'پردازش چند بار متوقف شد؛ از پنل دوباره به صف اضافه کنید.');
                 return true;
             }
             $this->db->prepare("UPDATE items SET state='running',error='',changed=?,attempts=attempts+1 WHERE id=?")
@@ -122,22 +125,26 @@ final class WorkQueue
             try {
                 $start = hrtime(true);
                 $logger?->info('job_processing', $context);
-                $save = function (array $item) use ($id): void {
+                $save = function (array $item) use ($id, &$payload): void {
+                    $payload = $item;
                     $this->db->prepare('UPDATE items SET payload=?,changed=? WHERE id=?')->execute([json_encode($item, JSON_THROW_ON_ERROR), time(), $id]);
                 };
-                $result = $handler->deliverItem($id, json_decode((string)$row['payload'], true, 512, JSON_THROW_ON_ERROR), $save);
+                $result = $handler->deliverItem($id, $payload, $save);
                 $this->db->prepare('UPDATE items SET state=?,error=?,changed=? WHERE id=?')->execute([$result, '', time(), $id]);
             } catch (Throwable $e) {
                 if ($e instanceof UnexpectedValueException && $attempts + 1 < self::MAX_CRASH_RECOVERIES) {
                     $this->db->prepare("UPDATE items SET state='retry_wait',error=?,changed=? WHERE id=?")
                         ->execute([$e->getMessage(), time() + 15 * ($attempts + 1), $id]);
-                    $logger?->warning('job_retry_scheduled', ['reason'=>'delivery_retry','retry_seconds'=>15 * ($attempts + 1)] + $context);
+                    $retrySeconds = 15 * ($attempts + 1);
+                    $logger?->warning('job_retry_scheduled', ['reason'=>'delivery_retry','retry_seconds'=>$retrySeconds] + $context);
+                    $handler->showRetryScheduled($payload, $retrySeconds);
                     return true;
                 }
                 $message = $e instanceof DomainException || $e instanceof UnexpectedValueException ? $e->getMessage() : 'خطای داخلی پردازش؛ گزارش خطا را بررسی کنید.';
                 error_log('queue '.$id.' '.get_class($e));
                 $this->db->prepare("UPDATE items SET state='failed',error=?,changed=? WHERE id=?")->execute([$message, time(), $id]);
                 $logger?->error('job_failed', ['reason'=>$e instanceof DomainException ? 'access_or_input' : 'processing_error'] + $context);
+                $handler->showFailed($payload, $message);
             } finally {
                 $logger?->debug('queue_step_finished', ['elapsed_ms'=>(int)((hrtime(true)-$start)/1000000)] + $context);
             }

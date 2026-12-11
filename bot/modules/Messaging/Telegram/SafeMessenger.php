@@ -40,6 +40,23 @@ final class SafeMessenger
         return $res;
     }
 
+    /** Best-effort, short-timeout edit used for download progress updates. */
+    public function editProgressMessage(int $chatId, int $messageId, string $text): array
+    {
+        $res = $this->handler->editMessageTextQuick($chatId, $messageId, $text, [
+            'disable_web_page_preview' => true,
+            'reply_markup' => ['inline_keyboard' => []],
+        ]);
+        if (empty($res['ok']) && !str_contains((string)($res['description'] ?? ''), 'message is not modified')) {
+            $this->logger->warning('progress_message_edit_failed', [
+                'chat_id' => $chatId,
+                'message_id' => $messageId,
+                'error' => $res['description'] ?? ($res['error'] ?? 'unknown'),
+            ]);
+        }
+        return $res;
+    }
+
     public function answerCallbackQuery(string $callbackQueryId, string $text = ''): array
     {
         $res = $this->handler->answerCallbackQuery($callbackQueryId, $text);

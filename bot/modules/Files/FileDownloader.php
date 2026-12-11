@@ -11,7 +11,7 @@ final class FileDownloader
         private string $botToken
     ) {}
 
-    public function downloadTo(string $fileId, string $savePath, ?int $maxBytes = null): bool
+    public function downloadTo(string $fileId, string $savePath, ?int $maxBytes = null, ?callable $progress = null, ?string $jobId = null): bool
     {
         try {
             $fileInfo = $this->getFileInfo($fileId);
@@ -50,7 +50,8 @@ final class FileDownloader
             'type'    => 'telegram',
             'file_id' => $fileId,
             'path'    => $filePath,
-        ], $maxBytes);
+            'job_id'  => $jobId,
+        ], $maxBytes, $progress);
     }
 
     public function downloadUrl(string $url, string $savePath, ?int $maxBytes = null, ?callable $progress = null, ?string $jobId = null): bool
@@ -70,6 +71,108 @@ final class FileDownloader
             'resolve' => $resolve,
             'job_id' => $jobId,
         ], $maxBytes, $progress);
+    }
+
+    /**
+     * Short, bounded metadata probe for the confirmation message. This never
+     * downloads the resource body: HEAD is tried first, then a one-byte Range
+     * request is used only when the server does not provide usable headers.
+     * Redirects are intentionally not followed; the actual download applies
+     * the same policy and re-validates its destination.
+     */
+    public function probeUrl(string $url): array
+    {
+        $resolve = RemoteUrlGuard::curlResolve($url);
+        if ($resolve === null) {
+            return ['ok' => false, 'safe' => false, 'size' => 0, 'mime' => 'application/octet-stream', 'name' => ''];
+        }
+
+        $probe = function (bool $range) use ($url, $resolve): array {
+            $headers = [];
+            $received = 0;
+            $ch = curl_init($url);
+            if ($ch === false) return ['headers' => [], 'status' => 0];
+            $opts = [
+                CURLOPT_RETURNTRANSFER => false,
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_CONNECTTIMEOUT => 2,
+                CURLOPT_TIMEOUT => 4,
+                CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+                CURLOPT_RESOLVE => $resolve,
+                CURLOPT_NOBODY => !$range,
+                CURLOPT_HEADERFUNCTION => static function ($ch, string $line) use (&$headers): int {
+                    $len = strlen($line);
+                    if (str_contains($line, ':')) {
+                        [$key, $value] = explode(':', $line, 2);
+                        $headers[strtolower(trim($key))] = trim($value);
+                    }
+                    return $len;
+                },
+            ];
+            if ($range) {
+                $opts[CURLOPT_HTTPHEADER] = ['Range: bytes=0-0'];
+                $opts[CURLOPT_WRITEFUNCTION] = static function ($ch, string $chunk) use (&$received): int {
+                    $received += strlen($chunk);
+                    // Bound fallback work even if the server ignores Range.
+                    return $received <= 65536 ? strlen($chunk) : 0;
+                };
+                $opts[CURLOPT_MAXFILESIZE] = 1;
+            }
+            curl_setopt_array($ch, $opts);
+            curl_exec($ch);
+            $status = (int)(curl_getinfo($ch, CURLINFO_HTTP_CODE) ?: 0);
+            curl_close($ch);
+            return ['headers' => $headers, 'status' => $status, 'received' => $received];
+        };
+
+        $result = $probe(false);
+        $headers = $result['headers'];
+        $status = (int)$result['status'];
+        $size = $this->headerSize($headers);
+        if (($result['status'] < 200 || $result['status'] >= 400) || $size <= 0 || empty($headers['content-type'])) {
+            $rangeResult = $probe(true);
+            // Prefer a valid range response's metadata, but retain useful HEAD
+            // headers if the server refuses Range.
+            if ($rangeResult['status'] >= 200 && $rangeResult['status'] < 400) {
+                $headers = array_merge($headers, $rangeResult['headers']);
+                $size = $this->headerSize($headers) ?: $size;
+                $status = (int)$rangeResult['status'];
+            }
+        }
+
+        return [
+            'ok' => $status >= 200 && $status < 400,
+            'safe' => true,
+            'size' => max(0, $size),
+            'mime' => trim(explode(';', (string)($headers['content-type'] ?? 'application/octet-stream'))[0]) ?: 'application/octet-stream',
+            'name' => $this->filenameFromHeaders($headers),
+            'http' => $status,
+        ];
+    }
+
+    private function headerSize(array $headers): int
+    {
+        if (!empty($headers['content-range']) && preg_match('~/([0-9]+)$~', (string)$headers['content-range'], $match)) {
+            return (int)$match[1];
+        }
+        return isset($headers['content-length']) && ctype_digit((string)$headers['content-length'])
+            ? (int)$headers['content-length'] : 0;
+    }
+
+    private function filenameFromHeaders(array $headers): string
+    {
+        $value = (string)($headers['content-disposition'] ?? '');
+        $trimChars = " \t\n\r\"'";
+        if (preg_match("/filename\\*=UTF-8''([^;]+)/i", $value, $match)) {
+            $name = rawurldecode(trim($match[1], $trimChars));
+        } elseif (preg_match('/filename\\s*=\\s*(?:"([^"]+)"|([^;]+))/i', $value, $match)) {
+            $name = trim((string)($match[1] !== '' ? $match[1] : $match[2]), $trimChars);
+        } else {
+            return '';
+        }
+        $name = basename(str_replace('\\', '/', $name));
+        $name = preg_replace('/[^A-Za-z0-9._ -]/u', '_', $name) ?: '';
+        return substr($name, 0, 180);
     }
 
     private function streamDownload(string $url, string $savePath, array $context, ?int $maxBytes = null, ?callable $progress = null): bool
@@ -105,6 +208,7 @@ final class FileDownloader
 
         $writtenTotal = 0;
         $lastProgress = $t0;
+        $progressFailureLogged = false;
         $writeFailed = false;
         $tooLarge = false;
 
@@ -125,7 +229,7 @@ final class FileDownloader
             CURLOPT_PROTOCOLS      => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_RESOLVE        => $context['resolve'] ?? (RemoteUrlGuard::curlResolve($url) ?? []),
             CURLOPT_USERAGENT      => 'S3TLBot/1.0 (+FileDownloader)',
-            CURLOPT_WRITEFUNCTION  => function ($ch, string $chunk) use ($fh, &$writtenTotal, &$tooLarge, $maxBytes, $progress, $t0, &$lastProgress, &$writeFailed): int {
+            CURLOPT_WRITEFUNCTION  => function ($ch, string $chunk) use ($fh, &$writtenTotal, &$tooLarge, $maxBytes, $progress, $t0, &$lastProgress, &$writeFailed, &$progressFailureLogged, $context): int {
                 $len = strlen($chunk);
                 if ($len === 0) {
                     return 0;
@@ -146,7 +250,14 @@ final class FileDownloader
                 $writeFailed = $written !== $len;
                 $now = microtime(true);
                 if ($progress !== null && $now - $lastProgress >= 2.0) {
-                    $progress($writtenTotal, (int) round(($now - $t0) * 1000));
+                    try {
+                        $progress($writtenTotal, (int) round(($now - $t0) * 1000));
+                    } catch (\Throwable $progressError) {
+                        if (!$progressFailureLogged) {
+                            $this->logger->warning('download_progress_checkpoint_failed', ['error'=>$progressError->getMessage()] + $context);
+                            $progressFailureLogged = true;
+                        }
+                    }
                     $lastProgress = $now;
                 }
                 return (int)$written;
@@ -172,7 +283,14 @@ final class FileDownloader
         $elapsedMs = (int)round((microtime(true) - $t0) * 1000);
 
         if ($progress !== null) {
-            $progress($writtenTotal, $elapsedMs);
+            try {
+                $progress($writtenTotal, $elapsedMs);
+            } catch (\Throwable $progressError) {
+                if (!$progressFailureLogged) {
+                    $this->logger->warning('download_progress_checkpoint_failed', ['error'=>$progressError->getMessage()] + $context);
+                    $progressFailureLogged = true;
+                }
+            }
         }
         $safeUrl = $this->safeUrlForLog($url);
 

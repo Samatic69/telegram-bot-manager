@@ -130,6 +130,55 @@ final class MessageTheme
         return $m;
     }
 
+    public static function downloadProgress(string $name, int $receivedBytes, ?int $totalBytes): string
+    {
+        $receivedBytes = max(0, $receivedBytes);
+        $m = "⏳ دریافت فایل در حال انجام است\n";
+        $m .= "🪪 نام فایل: " . self::esc(self::shortName($name)) . "\n";
+        if ($totalBytes !== null && $totalBytes > 0) {
+            $percent = min(99, (int)floor(($receivedBytes / $totalBytes) * 100));
+            $filled = min(10, (int)floor($percent / 10));
+            $m .= '📦 پیشرفت: ' . $percent . "%\n";
+            $m .= str_repeat('🟦', $filled) . str_repeat('⬜', 10 - $filled) . "\n";
+            $m .= '📥 ' . self::sizeMB($receivedBytes) . ' از ' . self::sizeMB($totalBytes);
+        } else {
+            $m .= '📥 دریافت‌شده تا این لحظه: ' . self::sizeMB($receivedBytes);
+        }
+        return $m;
+    }
+
+    public static function downloadQueued(string $name, int $totalBytes): string
+    {
+        $m = "✅ درخواست تأیید شد و در صف دریافت قرار گرفت.\n";
+        $m .= "🪪 نام فایل: " . self::esc(self::shortName($name)) . "\n";
+        if ($totalBytes > 0) $m .= '📦 حجم تقریبی: ' . self::sizeMB($totalBytes) . "\n";
+        $m .= "👤 وضعیت: به‌ترتیب و پس از کارهای قبلی شروع می‌شود.";
+        return $m;
+    }
+
+    public static function downloadRetrying(string $name, int $receivedBytes, int $retrySeconds): string
+    {
+        return "⚠️ دریافت موقتاً متوقف شد\n"
+            . "🪪 نام فایل: " . self::esc(self::shortName($name)) . "\n"
+            . '📥 دریافت‌شده: ' . self::sizeMB(max(0, $receivedBytes)) . "\n"
+            . '🔁 تلاش دوباره در نوبت بعدی صف انجام می‌شود (حداقل ' . max(1, $retrySeconds) . ' ثانیه).';
+    }
+
+    public static function downloadFailed(string $name, int $receivedBytes, string $reason): string
+    {
+        return "❌ دریافت فایل کامل نشد\n"
+            . "🪪 نام فایل: " . self::esc(self::shortName($name)) . "\n"
+            . '📥 دریافت‌شده: ' . self::sizeMB(max(0, $receivedBytes)) . "\n"
+            . self::esc($reason);
+    }
+
+    public static function confirmationExpired(string $name): string
+    {
+        return "⏱ مهلت تأیید این درخواست به پایان رسید.\n"
+            . "🪪 نام فایل: " . self::esc(self::shortName($name)) . "\n"
+            . "برای دریافت، فایل یا لینک را دوباره ارسال کنید.";
+    }
+
     public static function fileDeleted(string $name, string $size, string $format, ?string $dims = null): string
     {
         $m  = "🧹 فایل حذف شد\n";
@@ -199,6 +248,13 @@ final class MessageTheme
                 ['text' => '❌ لغو',   'callback_data' => "cancel:{$jobId}"],
             ]]
         ];
+    }
+
+    public static function expiredKeyboard(string $jobId): array
+    {
+        return ['inline_keyboard' => [[
+            ['text' => '⏱ تأیید منقضی شده', 'callback_data' => "expired:{$jobId}"],
+        ]]];
     }
 
     public static function deleteKeyboard(string $jobId): array

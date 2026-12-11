@@ -50,7 +50,7 @@ final class MessageHandler
         return $params;
     }
 
-    private function request(string $method, array $params): array
+    private function request(string $method, array $params, int $timeout = 60): array
     {
         $params = $this->normalizeParams($params);
 
@@ -63,8 +63,8 @@ final class MessageHandler
             CURLOPT_POSTFIELDS     => http_build_query($params),
 
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_TIMEOUT        => 60,
+            CURLOPT_CONNECTTIMEOUT => min(4, max(1, $timeout)),
+            CURLOPT_TIMEOUT        => max(1, $timeout),
             CURLOPT_HTTPHEADER     => [
                 'Content-Type: application/x-www-form-urlencoded; charset=UTF-8',
             ],
@@ -127,6 +127,16 @@ final class MessageHandler
         ], $opts);
 
         return $this->request('editMessageText', $params);
+    }
+
+    public function editMessageTextQuick(int $chatId, int $messageId, string $text, array $opts = []): array
+    {
+        $params = array_merge([
+            'chat_id' => $chatId,
+            'message_id' => $messageId,
+            'text' => $text,
+        ], $opts);
+        return $this->request('editMessageText', $params, 2);
     }
 
     public function answerCallbackQuery(string $callbackQueryId, string $text = '', array $opts = []): array
