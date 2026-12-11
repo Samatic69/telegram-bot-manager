@@ -6,6 +6,8 @@ require __DIR__.'/../bot/app/WorkQueue.php';
 final class CallbackHandler {
     public bool $fail=true;
     public array $seen=[];
+    public function showFailed(array $item,string $reason):void {}
+    public function showRetryScheduled(array $item,int $retrySeconds):void {}
     public function deliverItem(string $id,array $item,callable $save): string {
         $this->seen[]=$id;
         if ($id==='b' && $this->fail) throw new DomainException('temporary delivery failure');
