@@ -57,8 +57,8 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/layout/node_modules" node tests/settings-layout.cjs
   package:
     env:
-      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && '1.0.6') || (github.ref_name == 'preview/duplicate-message-1.0.7-rc5' && github.event.head_commit.message == 'Release v1.0.7-rc.5' && '1.0.7-rc.5') || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
-      RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && 'stable') || 'preview' }}
+      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.7 stable baseline' && '1.0.7') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && '1.0.6') || (github.ref_name == 'preview/duplicate-message-1.0.7-rc5' && github.event.head_commit.message == 'Release v1.0.7-rc.5' && '1.0.7-rc.5') || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
+      RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.7 stable baseline' && 'stable') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && 'stable') || 'preview' }}
     needs: compatibility
     runs-on: ubuntu-latest
     steps:
@@ -127,7 +127,7 @@ jobs:
           prerelease: ${{ env.RELEASE_CHANNEL_INPUT == 'preview' }}
           make_latest: ${{ env.RELEASE_CHANNEL_INPUT == 'stable' }}
           body: |
-            نسخه آزمایشی گزارش‌گیری. حالت عادی مسیر هر فایل را ثبت می‌کند. برای جزئیات فنی، دیباگ را در تنظیمات اصلی فعال کنید.
+            ${{ env.RELEASE_CHANNEL_INPUT == 'stable' && 'نسخهٔ پایدار: پردازش خودکار و ترتیبی صف، تشخیص فایل‌های تکراری و بهبود لاگ‌گیری.' || 'نسخهٔ آزمایشی برای بررسی تغییرات پیش از انتشار پایدار.' }}
             زمان انتشار هر نسخه در نصب‌کننده و پنل به‌روزرسانی به وقت تهران نمایش داده می‌شود.
             برای نصب تازه روی هاست، installer-v1.3.1.zip را دریافت و استخراج کنید.
           files: |
