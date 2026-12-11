@@ -173,13 +173,26 @@ final class CallbackHandler
     private function progressReporter(array &$job, int $chatId, int $mid, string $name, int $totalBytes, string $jobId, callable $checkpoint): callable
     {
         $lastUiUpdate = 0.0;
-        return function (int $bytes, int $elapsedMs) use (&$job, $chatId, $mid, $name, $totalBytes, $jobId, $checkpoint, &$lastUiUpdate): void {
-            $job['download_progress'] = ['bytes' => $bytes, 'elapsed_ms' => $elapsedMs, 'recorded_at' => time()];
-            $checkpoint($job);
+        $lastText = null;
+        $checkpointFailureLogged = false;
+        return function (int $bytes, int $elapsedMs, ?int $responseTotal = null) use (&$job, $chatId, $mid, $name, $totalBytes, $jobId, $checkpoint, &$lastUiUpdate, &$lastText, &$checkpointFailureLogged): void {
+            $total = $responseTotal ?? ($totalBytes > 0 ? $totalBytes : null);
+            $job['download_progress'] = ['bytes' => $bytes, 'total_bytes' => $total, 'elapsed_ms' => $elapsedMs, 'recorded_at' => time()];
+            try {
+                $checkpoint($job);
+            } catch (Throwable $e) {
+                if (!$checkpointFailureLogged) {
+                    $this->logger->warning('download_progress_checkpoint_failed', ['job_id'=>$jobId, 'bytes'=>$bytes, 'elapsed_ms'=>$elapsedMs, 'exception'=>get_class($e)]);
+                    $checkpointFailureLogged = true;
+                }
+            }
             $now = microtime(true);
             if ($now - $lastUiUpdate < 5.0) return;
+            $text = MessageTheme::downloadProgress($name, $bytes, $total);
+            if ($text === $lastText) return;
             $lastUiUpdate = $now;
-            $this->bestEffortProgress($chatId, $mid, MessageTheme::downloadProgress($name, $bytes, $totalBytes > 0 ? $totalBytes : null), MessageTheme::downloadStatusKeyboard($jobId));
+            $lastText = $text;
+            $this->bestEffortProgress($chatId, $mid, $text, MessageTheme::downloadStatusKeyboard($jobId));
         };
     }
 
@@ -316,6 +329,10 @@ final class CallbackHandler
         }
         $this->logger->info('file_ready', ['job_id'=>$jobId, 'bytes'=>$bytes]);
         $url = DownloadLink::url($this->tmp->web(), $storedName, (string)($job['name'] ?? $storedName));
+        if (($job['mime'] ?? 'application/octet-stream') === 'application/octet-stream' && class_exists(finfo::class)) {
+            $mime = (new finfo(FILEINFO_MIME_TYPE))->file($this->tmp->path('downloads', $storedName));
+            if (is_string($mime) && $mime !== '') $job['mime'] = $mime;
+        }
         unset($job['url']);
         $job = array_merge($job, [
             'status' => 'done',
@@ -353,6 +370,10 @@ final class CallbackHandler
         if ($command==='accept') {
             $job=$this->queue->get($id);
             if (!$job || (int)$job['user']!==$actor) throw new DomainException('درخواست موجود نیست یا منقضی شده است.');
+            if (($job['status'] ?? '') !== 'pending_confirm') throw new DomainException('این درخواست دیگر منتظر تأیید نیست.');
+            if ((int)($job['confirm_message_id'] ?? 0) > 0 && (int)$job['confirm_message_id'] !== $mid) {
+                throw new DomainException('برای تأیید از کارت اصلی فایل استفاده کنید.');
+            }
             if ($this->confirmationExpired($job)) {
                 $job['status'] = 'expired';
                 $this->queue->put($id, $job);
@@ -652,6 +673,15 @@ final class CallbackHandler
                 return;
             }
 
+            if ($cmd === 'status' || $cmd === 'retry') {
+                if ($actorId !== $chatId) {
+                    $this->messenger->answerCallbackQuery($cbId, 'این عملیات متعلق به شما نیست');
+                    return;
+                }
+                $this->refreshQueuedJob($jobId, $chatId, $mid, $cbId, $cmd === 'retry');
+                return;
+            }
+
             $job = $this->queue->get($jobId);
             if (!$job) {
                 $this->messenger->answerCallbackQuery($cbId, 'این عملیات منقضی شده است');
@@ -660,11 +690,6 @@ final class CallbackHandler
             }
             if ((int)($job['user'] ?? 0) !== $actorId || $actorId !== $chatId) {
                 $this->messenger->answerCallbackQuery($cbId, 'این عملیات متعلق به شما نیست');
-                return;
-            }
-
-            if ($cmd === 'status' || $cmd === 'retry') {
-                $this->refreshQueuedJob($jobId, $job, $chatId, $mid, $cbId, $cmd === 'retry');
                 return;
             }
 
@@ -848,60 +873,33 @@ final class CallbackHandler
         }
     }
 
-    /** A status tap is also a safe queue trigger for shared hosting without Cron. */
-    private function refreshQueuedJob(string $jobId, array $job, int $chatId, int $mid, string $callbackId, bool $retry): void
+    /** The normal post-webhook runner handles recovery after the callback is answered. */
+    private function refreshQueuedJob(string $jobId, int $chatId, int $mid, string $callbackId, bool $retry): void
     {
-        $workQueue = new WorkQueue();
-        $record = $workQueue->getJob($jobId);
-        if ($record === null) {
-            $this->messenger->answerCallbackQuery($callbackId, 'درخواست در صف اجرا پیدا نشد');
-            $this->bestEffortProgress($chatId, $mid, '⚠️ وضعیت این درخواست در صف اجرا پیدا نشد. لطفاً فایل یا لینک را دوباره بفرستید.');
+        $queue = new WorkQueue();
+        $record = $queue->getJob($jobId);
+        if ($record === null || (int)($record['payload']['user'] ?? 0) !== $chatId
+            || (int)($record['payload']['confirm_message_id'] ?? 0) !== $mid) {
+            $this->messenger->answerCallbackQuery($callbackId, 'وضعیت این درخواست در دسترس نیست');
             return;
         }
 
-        if ($retry && $record['state'] !== 'failed') {
-            $this->messenger->answerCallbackQuery($callbackId, 'این درخواست فعلاً در وضعیت قابل تلاش دوباره نیست');
-            $this->renderWorkQueueState($jobId, $record, $chatId, $mid);
-            return;
+        $bytes = MessageTheme::sizeMB((int)($record['payload']['download_progress']['bytes'] ?? 0));
+        $state = $record['state'];
+        if ($retry && $state === 'failed') {
+            $queue->retry($jobId);
+            $notice = 'تلاش دوباره در صف ثبت شد';
+        } else {
+            $notice = match ($state) {
+                'running' => 'آخرین پیشرفت ثبت‌شده: ' . $bytes,
+                'waiting' => 'در انتظار نوبت دریافت',
+                'retry_wait' => 'تلاش بعدی پس از پایان زمان انتظار انجام می‌شود',
+                'failed' => 'دریافت ناموفق بود. دکمهٔ تلاش دوباره را بزنید',
+                'delivered' => 'دریافت تکمیل شده است',
+                'forwarded' => 'به پردازشگر فایل حجیم منتقل شده است',
+                default => 'وضعیت این درخواست در دسترس نیست',
+            };
         }
-        $this->messenger->answerCallbackQuery($callbackId, $retry ? 'تلاش دوباره در صف ثبت شد' : 'وضعیت بررسی شد؛ صف اجرا می‌شود');
-        if ($retry) $workQueue->retry($jobId);
-
-        // runOne owns a non-blocking OS lock and always selects the FIFO head.
-        // A live worker therefore cannot be duplicated by repeated button taps.
-        try {
-            $workQueue->runOne($this, $this->logger, 'telegram_status');
-        } catch (\Throwable $e) {
-            $this->logger->warning('status_queue_trigger_failed', ['job_id'=>$jobId, 'error'=>$e->getMessage()]);
-        }
-
-        $record = $workQueue->getJob($jobId);
-        if ($record !== null) $this->renderWorkQueueState($jobId, $record, $chatId, $mid);
-    }
-
-    private function renderWorkQueueState(string $jobId, array $record, int $chatId, int $mid): void
-    {
-        $job = is_array($record['payload'] ?? null) ? $record['payload'] : [];
-        $state = (string)($record['state'] ?? '');
-        $name = (string)($job['name'] ?? 'فایل');
-        $bytes = (int)($job['download_progress']['bytes'] ?? 0);
-        $total = (int)($job['size'] ?? 0);
-        $markup = MessageTheme::downloadStatusKeyboard($jobId);
-
-        if ($state === 'delivered' || $state === 'forwarded') return;
-        if ($state === 'failed') {
-            $this->bestEffortProgress($chatId, $mid, MessageTheme::downloadFailed($name, $bytes, (string)($record['error'] ?? 'دریافت ناموفق بود.')), MessageTheme::downloadRetryKeyboard($jobId));
-            return;
-        }
-        if ($state === 'running') {
-            $this->bestEffortProgress($chatId, $mid, MessageTheme::downloadProgress($name, $bytes, $total > 0 ? $total : null), $markup);
-            return;
-        }
-        if ($state === 'retry_wait') {
-            $wait = max(1, (int)($record['changed'] ?? time()) - time());
-            $this->bestEffortProgress($chatId, $mid, MessageTheme::downloadRetrying($name, $bytes, $wait), $markup);
-            return;
-        }
-        $this->bestEffortProgress($chatId, $mid, MessageTheme::downloadQueued($name, $total), $markup);
+        $this->messenger->answerCallbackQuery($callbackId, $notice);
     }
 }

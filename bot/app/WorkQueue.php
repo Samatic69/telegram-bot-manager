@@ -164,9 +164,9 @@ final class WorkQueue
                     return true;
                 }
                 $message = $e instanceof DomainException || $e instanceof UnexpectedValueException ? $e->getMessage() : 'خطای داخلی پردازش؛ گزارش خطا را بررسی کنید.';
-                error_log('queue '.$id.' '.get_class($e));
+                if ($logger === null) error_log('queue '.$id.' '.get_class($e));
                 $this->db->prepare("UPDATE items SET state='failed',error=?,changed=? WHERE id=?")->execute([$message, time(), $id]);
-                $logger?->error('job_failed', ['reason'=>$e instanceof DomainException ? 'access_or_input' : 'processing_error'] + $context);
+                $logger?->error('job_failed', ['reason'=>$e instanceof DomainException ? 'access_or_input' : 'processing_error', 'exception'=>get_class($e)] + $context);
                 $handler->showFailed(array_merge($payload, ['_job_id'=>$id]), $message);
             } finally {
                 $logger?->debug('queue_step_finished', ['elapsed_ms'=>(int)((hrtime(true)-$start)/1000000)] + $context);

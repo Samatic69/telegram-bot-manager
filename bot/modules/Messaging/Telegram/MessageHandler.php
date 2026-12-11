@@ -72,6 +72,7 @@ final class MessageHandler
 
         $resp = curl_exec($ch);
         $err  = curl_error($ch);
+        $errno = curl_errno($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
 
@@ -79,7 +80,7 @@ final class MessageHandler
             $this->logger->error('tg_api_error', [
                 'method' => $method,
                 'http'   => $code,
-                'error'  => $err,
+                'errno'  => $errno,
             ]);
             return ['ok' => false, 'error' => $err];
         }
@@ -99,7 +100,8 @@ final class MessageHandler
             $this->logger->warning('tg_api_not_ok', [
                 'method'      => $method,
                 'http'        => $code,
-                'description' => $decoded['description'] ?? null,
+                'error_code' => $decoded['error_code'] ?? null,
+                'retry_seconds' => $decoded['parameters']['retry_after'] ?? null,
                 // Don't dump all params in production if sensitive; reply_markup is okay.
                 'params_keys' => array_keys($params),
             ]);

@@ -7,6 +7,7 @@ final class Logger {
     private string $file;
     private bool $advanced;
     private bool $debugEnabled;
+    private DateTimeZone $timezone;
 
     public function __construct(private SettingsManager|array $settings) {
         $cfg = is_array($settings) ? $settings : $settings->all();
@@ -14,6 +15,11 @@ final class Logger {
         $this->enabled  = (($log['log_file'] ?? 'yes') === 'yes');
         $this->advanced = (($log['log_type'] ?? 'advanced') === 'advanced');
         $this->debugEnabled = ($log['log_debug'] ?? 'no') === 'yes';
+        try {
+            $this->timezone = new DateTimeZone((string)($log['timezone'] ?? 'Asia/Tehran'));
+        } catch (Exception) {
+            $this->timezone = new DateTimeZone('Asia/Tehran');
+        }
         $name = $log['log_file_name'] ?? 'system.json';
 
         // two levels up (modules/Core -> modules -> bot)
@@ -28,7 +34,7 @@ final class Logger {
     private function writeRow(string $level, string $message, array $context=[]): void {
         if (!$this->enabled) return;
         $row = [
-            'timestamp'=>date('Y-m-d H:i:s'),
+            'timestamp'=>(new DateTimeImmutable('now', $this->timezone))->format('Y-m-d\TH:i:s.uP'),
             'level'=>strtoupper($level),
             'message'=>$message
         ];
@@ -43,6 +49,17 @@ final class Logger {
             foreach (['source'=>['webhook','cli','panel'], 'reason'=>['interrupted','delivery_retry','processing_error','access_or_input']] as $key=>$values) {
                 if (in_array($context[$key] ?? null, $values, true)) $safe[$key] = $context[$key];
             }
+        }
+        if ($level === 'WARNING' || $level === 'ERROR') {
+            foreach (['bytes', 'written', 'offset', 'expected', 'limit', 'http_code', 'error_code', 'errno', 'elapsed_ms', 'retry_seconds'] as $key) {
+                if (is_int($context[$key] ?? null)) $safe[$key] = $context[$key];
+            }
+            if (is_int($context['http'] ?? null)) $safe['http_code'] = $context['http'];
+            foreach (['limit_exceeded', 'write_failed', 'resume_rejected'] as $key) {
+                if (is_bool($context[$key] ?? null)) $safe[$key] = $context[$key];
+            }
+            if (in_array($context['method'] ?? null, ['sendMessage', 'editMessageText', 'editMessageReplyMarkup', 'answerCallbackQuery', 'forwardMessage'], true)) $safe['method'] = $context['method'];
+            if (in_array($context['exception'] ?? null, ['PDOException', 'UnexpectedValueException', 'DomainException', 'RuntimeException', 'JsonException', 'TypeError', 'Error', 'Throwable'], true)) $safe['exception'] = $context['exception'];
         }
         if ($safe) $row['context'] = $safe;
         $json = json_encode($row, JSON_UNESCAPED_UNICODE);

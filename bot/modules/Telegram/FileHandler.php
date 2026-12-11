@@ -329,11 +329,17 @@ final class TelegramFileHandler
                 $completedFileExists = ($duplicate['status'] ?? '') === 'done'
                     && $stored !== ''
                     && is_file($this->tmp->path('downloads', $stored));
-                if (($duplicate['status'] ?? '') !== 'done' || $completedFileExists) {
+                $status = (string)($duplicate['status'] ?? '');
+                $dispatch = $status === 'pending_confirm' ? $this->workQueue->getJob((string)$duplicate['_id']) : null;
+                if ($status === 'pending_confirm') {
+                    if ($dispatch !== null && in_array($dispatch['state'], ['waiting', 'running', 'retry_wait'], true)) return;
+                    if ($dispatch === null && (int)($duplicate['confirm_message_id'] ?? 0) > 0
+                        && (int)($duplicate['confirm_expires_at'] ?? 0) > time()) return;
+                } elseif ($status !== 'done' || $completedFileExists) {
                     $this->respondToDuplicate($uid, $duplicate);
                     return;
                 }
-                $this->logger->info('duplicate_file_requeued_missing_copy', ['job_id'=>(string)($duplicate['_id'] ?? '')]);
+                $this->logger->info('duplicate_file_can_be_resubmitted', ['job_id'=>(string)($duplicate['_id'] ?? '')]);
             }
         }
         $jobId  = md5("tg|{$uid}|{$fileId}|" . ($srcMid ?: uniqid('', true)));
@@ -366,6 +372,16 @@ final class TelegramFileHandler
         $sent = $this->messenger->sendMessage($uid, $textPreview, ['reply_markup' => MessageTheme::confirmKeyboard($jobId)]);
         $confirmMid = (int)($sent['result']['message_id'] ?? 0);
 
+        if (empty($sent['ok']) || $confirmMid <= 0) {
+            $this->queue->del($jobId);
+            $this->logger->error('file_confirmation_message_failed', ['job_id' => $jobId]);
+            return;
+        }
+        $this->queue->update($jobId, static function (array $job) use ($confirmMid): array {
+            $job['confirm_message_id'] = $confirmMid;
+            return $job;
+        });
+
         $this->logger->info('file_awaiting_confirmation', [
             'saved_name'   => $name,
             'job'          => $jobId,
@@ -377,7 +393,6 @@ final class TelegramFileHandler
 
     private function respondToDuplicate(int $userId, array $job): void
     {
-        $id = (string)($job['_id'] ?? '');
         $status = (string)($job['status'] ?? '');
         if ($status === 'done') {
             $stored = (string)($job['stored_name'] ?? '');
@@ -393,11 +408,6 @@ final class TelegramFileHandler
                 $this->messenger->sendMessage($userId, $text);
                 return;
             }
-        }
-        if ($status === 'pending_confirm' && $id !== '') {
-            $text = "این فایل قبلاً ارسال شده و هنوز منتظر تأیید شماست.";
-            $this->messenger->sendMessage($userId, $text, ['reply_markup'=>MessageTheme::confirmKeyboard($id)]);
-            return;
         }
         $this->messenger->sendMessage($userId, "این فایل قبلاً دریافت شده و در صف یا در حال پردازش است. درخواست تکراری ثبت نشد.");
     }

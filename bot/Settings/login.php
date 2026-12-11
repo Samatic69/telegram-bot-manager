@@ -154,8 +154,9 @@ function tg_send_message(string $apiKey, int $chatId, string $text): array {
     $resp = curl_exec($ch);
     if ($resp === false) {
         $error = curl_error($ch);
+        $errno = curl_errno($ch);
         curl_close($ch);
-        return ['ok' => false, 'kind' => 'network', 'description' => $error];
+        return ['ok' => false, 'kind' => 'network', 'description' => $error, 'errno' => $errno];
     }
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
@@ -281,7 +282,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $sendMessage = "تلگرام موقتاً درخواست‌ها را محدود کرده است؛ {$retryAfter} ثانیه بعد دوباره تلاش کنید.";
             } elseif (($sendResult['kind'] ?? '') === 'network') {
                 $sendMessage = 'هاست نتوانست به تلگرام وصل شود. اتصال خروجی HTTPS و cURL هاست را بررسی کنید.';
-                $logger->error('OTP delivery network failure', ['error' => $sendResult['description'] ?? '']);
+                $logger->error('OTP delivery network failure', ['errno' => $sendResult['errno'] ?? null, 'method' => 'sendMessage']);
             } else {
                 $sendMessage = 'تلگرام کد را نپذیرفت. وضعیت ربات و شناسهٔ عددی مدیر را بررسی کنید.';
                 $logger->error('OTP delivery rejected', ['error_code' => $sendResult['error_code'] ?? 0, 'description' => $sendResult['description'] ?? '']);
