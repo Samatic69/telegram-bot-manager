@@ -62,13 +62,14 @@ final class PendingQueue
         });
     }
 
-    public function findOrRegisterLink(int $userId, string $url, string $id, ?array $job, callable $hasFile): ?array
+    public function findOrRegisterLink(int $userId, string $sourceKey, string $url, string $id, ?array $job, callable $hasFile): ?array
     {
-        $key = explode('#', $url, 2)[0];
-        $find = static function (array $all) use ($userId, $key, $hasFile): ?array {
+        $legacyUrl = explode('#', $url, 2)[0];
+        $find = static function (array $all) use ($userId, $sourceKey, $legacyUrl, $hasFile): ?array {
             foreach (array_reverse($all, true) as $existingId => $item) {
                 if (!is_array($item) || (int)($item['user'] ?? 0) !== $userId) continue;
-                if (explode('#', (string)($item['url'] ?? ''), 2)[0] !== $key) continue;
+                $itemKey = (string)($item['source_key'] ?? '');
+                if ($itemKey !== '' ? !hash_equals($sourceKey, $itemKey) : explode('#', (string)($item['url'] ?? ''), 2)[0] !== $legacyUrl) continue;
                 $status = $item['status'] ?? '';
                 if ($status === 'done' && !$hasFile((string)($item['stored_name'] ?? ''))) continue;
                 if ($status === 'pending_confirm' && (int)($item['confirm_expires_at'] ?? 0) <= time()) continue;

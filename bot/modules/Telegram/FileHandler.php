@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../Files/FileDownloader.php';
+require_once __DIR__ . '/../Files/DownloadLink.php';
 require_once __DIR__ . '/../Files/RemoteUrlGuard.php';
 require_once __DIR__ . '/../Core/JsonFileStorage.php';
 require_once __DIR__ . '/../Messaging/MessageTheme.php';
@@ -133,7 +134,7 @@ final class TelegramFileHandler
         $path = (string)($parts['path'] ?? '');
         $name = basename($path);
         if ($name === '' || $name === '/' || $name === '.') $name = 'link_' . date('Ymd_His') . '.bin';
-        $name = preg_replace('/[^A-Za-z0-9._ -]/u', '_', $name) ?: 'download.bin';
+        $name = DownloadLink::safeDisplayName($name);
 
         $probe = (new FileDownloader($this->logger, (string)$this->settings->get('telegram.API_KEY', '')))->probeUrl($url);
         if (empty($probe['safe'])) return null;
@@ -202,9 +203,31 @@ final class TelegramFileHandler
     private function queueSingleLink(array $msg, int $uid, string $url): void
     {
         $hasFile = fn(string $name): bool => $name !== '' && is_file($this->tmp->path('downloads', $name));
-        $duplicate = $this->queue->findOrRegisterLink($uid, $url, '', null, $hasFile);
+        $sourceKey = DownloadLink::sourceFingerprint($uid, $url);
+        $duplicate = $this->queue->findOrRegisterLink($uid, $sourceKey, $url, '', null, $hasFile);
         if ($duplicate !== null) {
             $this->respondToDuplicate($uid, $duplicate);
+            return;
+        }
+        foreach ($this->workQueue->recent() as $legacy) {
+            $payload = $legacy['payload'] ?? [];
+            if (!is_array($payload) || (int)($payload['user'] ?? 0) !== $uid || empty($payload['url'])) continue;
+            try {
+                if (!hash_equals($sourceKey, DownloadLink::sourceFingerprint($uid, (string)$payload['url']))) continue;
+            } catch (Throwable) {
+                continue;
+            }
+            $legacyId = (string)($legacy['id'] ?? '');
+            $oldJob = $this->queue->get($legacyId);
+            if ($legacyId === '' || !is_array($oldJob)) continue;
+            $this->queue->update($legacyId, static function (array $job) use ($sourceKey): array {
+                $job['source_type'] = 'http';
+                $job['source_key'] = $sourceKey;
+                $job['source_key_version'] = 1;
+                return $job;
+            });
+            $oldJob['_id'] = $legacyId;
+            $this->respondToDuplicate($uid, $oldJob);
             return;
         }
         $info = $this->getLinkInfo($url);
@@ -242,6 +265,9 @@ final class TelegramFileHandler
             "🧩 نوع: " . MessageTheme::esc($mime);
 
         $jobData = [
+            'source_type'        => 'http',
+            'source_key'         => $sourceKey,
+            'source_key_version' => 1,
             'status'             => 'pending_confirm',
             'name'               => $name,
             'size'               => $size,
@@ -258,7 +284,7 @@ final class TelegramFileHandler
             'ts'                 => date('Y-m-d H:i:s'),
             'confirm_expires_at' => time() + max(1, (int)$this->settings->get('log.ttl_forwarding', 1440)) * 60,
         ];
-        $duplicate = $this->queue->findOrRegisterLink($uid, $url, $jobId, $jobData, $hasFile);
+        $duplicate = $this->queue->findOrRegisterLink($uid, $sourceKey, $url, $jobId, $jobData, $hasFile);
         if ($duplicate !== null) {
             $this->respondToDuplicate($uid, $duplicate);
             return;
@@ -419,7 +445,14 @@ final class TelegramFileHandler
                 return;
             }
         }
-        $this->messenger->sendMessage($userId, "این فایل قبلاً دریافت شده و در صف یا در حال پردازش است. درخواست تکراری ثبت نشد.");
+        $dispatch = $this->workQueue->getJob((string)($job['_id'] ?? ''));
+        $state = (string)($dispatch['state'] ?? '');
+        if ($state === 'delivered' && isset($dispatch['payload']['url'])) {
+            $job['status'] = 'done';
+            $job['stored_name'] = $job['stored_name'] ?? '';
+            if ($job['stored_name'] === '' && !empty($dispatch['payload']['stored_name'])) $job['stored_name'] = $dispatch['payload']['stored_name'];
+        }
+        $this->messenger->sendMessage($userId, "این لینک قبلاً ثبت شده است. وضعیت درخواست قبلی: " . ($state !== '' ? $state : $status) . "");
     }
 
     /**

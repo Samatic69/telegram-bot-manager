@@ -15,6 +15,11 @@ try {
     if (($queue->findTelegramDuplicate(10,'done-file-id')['_id'] ?? '') !== 'done-id') throw new RuntimeException('Completed duplicate not found');
     if ($queue->findTelegramDuplicate(10,'failed-file-id') !== null) throw new RuntimeException('Failed item must be retryable');
     if ($queue->findTelegramDuplicate(12,'stable-file-id') !== null) throw new RuntimeException('Duplicate crossed user boundary');
+    $sourceKey = hash('sha256', 'direct-link');
+    $queue->put('completed-link', ['user'=>10,'source_type'=>'http','source_key'=>$sourceKey,'status'=>'done','stored_name'=>'ab'.str_repeat('c',30).'.mp4','ts'=>date('Y-m-d H:i:s')]);
+    $found = $queue->findOrRegisterLink(10, $sourceKey, 'https://example.test/video.mp4', 'new-link', ['user'=>10,'source_key'=>$sourceKey,'url'=>'https://example.test/video.mp4'], static fn(string $name): bool => true);
+    if (($found['_id'] ?? '') !== 'completed-link') throw new RuntimeException('Completed direct URL duplicate not found');
+    if ($queue->findOrRegisterLink(11, $sourceKey, 'https://example.test/video.mp4', '', null, static fn(string $name): bool => true) !== null) throw new RuntimeException('Direct URL duplicate crossed user boundary');
 } finally {
     @unlink($path);
     @unlink($path.'.lock');

@@ -326,7 +326,7 @@ final class CallbackHandler
             $mime = (new finfo(FILEINFO_MIME_TYPE))->file($this->tmp->path('downloads', $storedName));
             if (is_string($mime) && $mime !== '') $job['mime'] = $mime;
         }
-        unset($job['url']);
+        unset($job['url']); // Keep source_key so completed links remain deduplicable.
         $job = array_merge($job, [
             'status' => 'done',
             'ts' => date('Y-m-d H:i:s'),

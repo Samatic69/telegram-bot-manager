@@ -11,6 +11,20 @@ final class DownloadLink
         return bin2hex(random_bytes(16)) . '.' . $ext;
     }
 
+    public static function sourceFingerprint(int $userId, string $url): string
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts)) throw new RuntimeException('نشانی منبع معتبر نیست.');
+        unset($parts['fragment']);
+        $scheme = strtolower((string)($parts['scheme'] ?? 'https'));
+        $host = strtolower((string)($parts['host'] ?? ''));
+        $port = isset($parts['port']) && !(($scheme === 'https' && (int)$parts['port'] === 443) || ($scheme === 'http' && (int)$parts['port'] === 80))
+            ? ':' . (int)$parts['port'] : '';
+        $canonical = $scheme . '://' . $host . $port . (string)($parts['path'] ?? '/');
+        if (array_key_exists('query', $parts)) $canonical .= '?' . (string)$parts['query'];
+        return hash_hmac('sha256', "http\n" . $userId . "\n" . $canonical, self::key(dirname(__DIR__, 2) . '/tmp/download.key'));
+    }
+
     public static function url(string $tmpWebBase, string $storedName, string $displayName): string
     {
         $tmpWebBase = rtrim($tmpWebBase, '/');

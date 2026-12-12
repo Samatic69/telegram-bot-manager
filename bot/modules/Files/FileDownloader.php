@@ -185,8 +185,7 @@ final class FileDownloader
             return '';
         }
         $name = basename(str_replace('\\', '/', $name));
-        $name = preg_replace('/[^A-Za-z0-9._ -]/u', '_', $name) ?: '';
-        return substr($name, 0, 180);
+        return DownloadLink::safeDisplayName($name);
     }
 
     private function streamDownload(string $url, string $savePath, array $context, ?int $maxBytes = null, ?callable $progress = null, ?array $resumeValidator = null, ?int $expectedBytes = null, ?int $committedBytes = null): bool
