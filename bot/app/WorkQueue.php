@@ -121,7 +121,7 @@ final class WorkQueue
         try {
             if (!flock($lock, LOCK_EX | LOCK_NB)) return false;
             $this->migrate($handler);
-            $row = $this->db->query("SELECT id,payload,state,changed,attempts FROM items WHERE state IN ('waiting','running','retry_wait') ORDER BY rowid LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+            $row = $this->db->query("SELECT id,payload,state,changed,attempts FROM items WHERE (state IN ('waiting','running') OR (state='retry_wait' AND changed<=CAST(strftime('%s','now') AS INTEGER))) ORDER BY rowid LIMIT 1")->fetch(PDO::FETCH_ASSOC);
             if (!$row) return false;
             $now = time();
             if ($row['state'] === 'retry_wait' && $now < (int)$row['changed']) return false;
@@ -149,8 +149,8 @@ final class WorkQueue
                 $start = hrtime(true);
                 $logger?->info('job_processing', $context);
                 $save = function (array $item) use ($id, &$payload): void {
-                    $payload = $item;
                     $this->db->prepare('UPDATE items SET payload=?,changed=? WHERE id=?')->execute([json_encode($item, JSON_THROW_ON_ERROR), time(), $id]);
+                    $payload = $item;
                 };
                 $result = $handler->deliverItem($id, $payload, $save);
                 $this->db->prepare('UPDATE items SET state=?,error=?,changed=? WHERE id=?')->execute([$result, '', time(), $id]);

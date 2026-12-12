@@ -174,18 +174,11 @@ final class CallbackHandler
     {
         $lastUiUpdate = 0.0;
         $lastText = null;
-        $checkpointFailureLogged = false;
-        return function (int $bytes, int $elapsedMs, ?int $responseTotal = null) use (&$job, $chatId, $mid, $name, $totalBytes, $jobId, $checkpoint, &$lastUiUpdate, &$lastText, &$checkpointFailureLogged): void {
+        return function (int $bytes, int $elapsedMs, ?int $responseTotal = null) use (&$job, $chatId, $mid, $name, $totalBytes, $jobId, $checkpoint, &$lastUiUpdate, &$lastText): void {
             $total = $responseTotal ?? ($totalBytes > 0 ? $totalBytes : null);
             $job['download_progress'] = ['bytes' => $bytes, 'total_bytes' => $total, 'elapsed_ms' => $elapsedMs, 'recorded_at' => time()];
-            try {
-                $checkpoint($job);
-            } catch (Throwable $e) {
-                if (!$checkpointFailureLogged) {
-                    $this->logger->warning('download_progress_checkpoint_failed', ['job_id'=>$jobId, 'bytes'=>$bytes, 'elapsed_ms'=>$elapsedMs, 'exception'=>get_class($e)]);
-                    $checkpointFailureLogged = true;
-                }
-            }
+            if (!empty($job['url'])) $job['committed_bytes'] = $bytes;
+            $checkpoint($job);
             $now = microtime(true);
             if ($now - $lastUiUpdate < 5.0) return;
             $text = MessageTheme::downloadProgress($name, $bytes, $total);
@@ -437,6 +430,7 @@ final class CallbackHandler
             return 'forwarded';
         }
         if (empty($job['stored_name'])) {
+            $job['committed_bytes'] = 0;
             $job['stored_name']=DownloadLink::storedName((string)($job['name']??'file.bin'));
             $checkpoint($job);
         }
@@ -447,15 +441,14 @@ final class CallbackHandler
             $downloader=new FileDownloader($this->logger,(string)$this->settings->get('telegram.API_KEY',''));
             $totalBytes=(int)($job['size']??0);
             $recordProgress = $this->progressReporter($job,$chat,$mid,(string)($job['name']??$name),$totalBytes,$id,$checkpoint);
-            $partialBytes = $url !== '' && !empty($job['resume_validator']) && is_file($part) ? (int)(filesize($part) ?: 0) : 0;
-            $recordProgress($partialBytes, 0);
             if ($url) {
                 if (!$this->isValidHttpUrl($url) || RemoteUrlGuard::curlResolve($url)===null) throw new DomainException('نشانی دانلود قابل دریافت امن نیست.');
-                $ok=$downloader->downloadUrl($url,$part,$max,$recordProgress,$id,is_array($job['resume_validator']??null)?$job['resume_validator']:null,(int)($job['size']??0) ?: null);
+                $ok=$downloader->downloadUrl($url,$part,$max,$recordProgress,$id,is_array($job['resume_validator']??null)?$job['resume_validator']:null,(int)($job['size']??0) ?: null, (int)($job['committed_bytes'] ?? 0));
             } else {
                 $ok=$downloader->downloadTo((string)$job['file_id'],$part,$max,$recordProgress,$id);
             }
             if (!$ok || !rename($part,$path)) throw new UnexpectedValueException('دریافت یا ذخیره فایل ناموفق بود. اتصال و فضای هاست را بررسی کنید.');
+            if (is_file($part . '.validator')) @unlink($part . '.validator');
         }
         $this->completeDownload($id,$job,$chat,$mid,$name,(int)filesize($path));
         return 'delivered';

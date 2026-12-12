@@ -201,6 +201,12 @@ final class TelegramFileHandler
      */
     private function queueSingleLink(array $msg, int $uid, string $url): void
     {
+        $hasFile = fn(string $name): bool => $name !== '' && is_file($this->tmp->path('downloads', $name));
+        $duplicate = $this->queue->findOrRegisterLink($uid, $url, '', null, $hasFile);
+        if ($duplicate !== null) {
+            $this->respondToDuplicate($uid, $duplicate);
+            return;
+        }
         $info = $this->getLinkInfo($url);
         if (!$info) {
             $this->messenger->sendMessage($uid, "❌ لینک قابل بررسی نیست.\nلطفاً نشانی مستقیم و عمومی فایل را دوباره ارسال کنید.");
@@ -252,7 +258,11 @@ final class TelegramFileHandler
             'ts'                 => date('Y-m-d H:i:s'),
             'confirm_expires_at' => time() + max(1, (int)$this->settings->get('log.ttl_forwarding', 1440)) * 60,
         ];
-        $this->queue->put($jobId, $jobData);
+        $duplicate = $this->queue->findOrRegisterLink($uid, $url, $jobId, $jobData, $hasFile);
+        if ($duplicate !== null) {
+            $this->respondToDuplicate($uid, $duplicate);
+            return;
+        }
         $sent = $this->messenger->sendMessage($uid, $text, [
             'reply_markup'=>MessageTheme::confirmKeyboard($jobId),
             'disable_web_page_preview'=>true,

@@ -54,7 +54,7 @@ final class FileDownloader
         ], $maxBytes, $progress);
     }
 
-    public function downloadUrl(string $url, string $savePath, ?int $maxBytes = null, ?callable $progress = null, ?string $jobId = null, ?array $resumeValidator = null, ?int $expectedBytes = null): bool
+    public function downloadUrl(string $url, string $savePath, ?int $maxBytes = null, ?callable $progress = null, ?string $jobId = null, ?array $resumeValidator = null, ?int $expectedBytes = null, ?int $committedBytes = null): bool
     {
         $resolve = RemoteUrlGuard::curlResolve($url);
         if ($resolve === null) {
@@ -70,7 +70,7 @@ final class FileDownloader
             'type' => 'http',
             'resolve' => $resolve,
             'job_id' => $jobId,
-        ], $maxBytes, $progress, $resumeValidator, $expectedBytes);
+        ], $maxBytes, $progress, $resumeValidator, $expectedBytes, $committedBytes);
     }
 
     /**
@@ -189,7 +189,7 @@ final class FileDownloader
         return substr($name, 0, 180);
     }
 
-    private function streamDownload(string $url, string $savePath, array $context, ?int $maxBytes = null, ?callable $progress = null, ?array $resumeValidator = null, ?int $expectedBytes = null): bool
+    private function streamDownload(string $url, string $savePath, array $context, ?int $maxBytes = null, ?callable $progress = null, ?array $resumeValidator = null, ?int $expectedBytes = null, ?int $committedBytes = null): bool
     {
         $t0 = microtime(true);
 
@@ -208,27 +208,33 @@ final class FileDownloader
         $validatorValue = trim((string)($resumeValidator['value'] ?? ''));
         $canResume = ($context['type'] ?? '') === 'http'
             && empty($context['resume_disabled'])
-            && in_array($validatorHeader, ['ETag', 'Last-Modified'], true)
+            && $validatorHeader === 'ETag' && !str_starts_with($validatorValue, 'W/')
             && $validatorValue !== ''
             && !preg_match('/[\r\n]/', $validatorValue);
         $markerPath = $savePath . '.validator';
         $fingerprint = hash('sha256', $url . "\n" . $validatorHeader . "\n" . $validatorValue);
         $offset = $canResume && is_file($savePath) && @file_get_contents($markerPath) === $fingerprint
             ? (int)(filesize($savePath) ?: 0) : 0;
-        if ($offset > 0 && $expectedBytes !== null && $expectedBytes > 0 && $offset >= $expectedBytes) $offset = 0;
+        if ($committedBytes !== null) {
+            $offset = $offset >= $committedBytes ? $committedBytes : 0;
+        }
+        if ($offset > 0 && $expectedBytes !== null && $offset >= $expectedBytes) $offset = 0;
         if ($offset === 0) {
             if (is_file($markerPath) && !@unlink($markerPath)) return false;
             if (is_file($savePath)) @unlink($savePath);
         }
 
-        $fh = @fopen($savePath, $offset > 0 ? 'ab' : 'wb');
+        $fh = @fopen($savePath, $offset > 0 ? 'r+b' : 'wb');
         if ($fh === false) {
             $this->logger->error('download_fopen_failed', [
                 'path' => $savePath,
             ] + $context);
             return false;
         }
-        @stream_set_write_buffer($fh, 0);
+        if ($offset > 0 && (!ftruncate($fh, $offset) || fseek($fh, $offset) !== 0)) {
+            fclose($fh);
+            throw new \DomainException('فایل موقت از نقطهٔ ثبت‌شده قابل بازیابی نیست.');
+        }
 
         if (function_exists('set_time_limit')) {
             @set_time_limit(0);
@@ -236,7 +242,8 @@ final class FileDownloader
 
         $writtenTotal = 0;
         $lastProgress = $t0;
-        $progressFailureLogged = false;
+        $checkpointError = null;
+        $lastCommitted = 0;
         $writeFailed = false;
         $tooLarge = false;
         $responseHeaders = [];
@@ -280,7 +287,7 @@ final class FileDownloader
                 }
                 return $length;
             },
-            CURLOPT_WRITEFUNCTION  => function ($ch, string $chunk) use ($fh, &$writtenTotal, &$tooLarge, $maxBytes, $progress, $t0, &$lastProgress, &$writeFailed, &$progressFailureLogged, $context, $offset, &$responseStatus, &$contentRangeStart, &$responseHeaders, $canResume, $validatorHeader, $validatorValue, &$resumeRejected, $markerPath, $fingerprint, &$contentRangeTotal): int {
+            CURLOPT_WRITEFUNCTION  => function ($ch, string $chunk) use ($fh, &$writtenTotal, &$tooLarge, $maxBytes, $progress, $t0, &$lastProgress, &$writeFailed, &$checkpointError, &$lastCommitted, $context, $offset, &$responseStatus, &$contentRangeStart, &$responseHeaders, $canResume, $validatorHeader, $validatorValue, &$resumeRejected, $markerPath, $fingerprint, &$contentRangeTotal): int {
                 $len = strlen($chunk);
                 if ($len === 0) {
                     return 0;
@@ -315,20 +322,19 @@ final class FileDownloader
 
                 $writtenTotal += $written;
                 $writeFailed = $written !== $len;
-                if (!fflush($fh)) {
-                    $writeFailed = true;
-                    return 0;
-                }
+                if ($writeFailed) return 0;
                 $now = microtime(true);
-                if ($progress !== null && $now - $lastProgress >= 2.0) {
+                if ($progress !== null && ($now - $lastProgress >= 5.0 || $writtenTotal - $lastCommitted >= 8388608)) {
                     try {
+                        if (!$this->flushCheckpoint($fh)) throw new \DomainException('ذخیرهٔ فایل موقت روی هاست ناموفق بود.');
+                        $knownTotal = $contentRangeTotal ?? (int)($responseHeaders['content-length'] ?? 0);
+                        if ($knownTotal > 0 && $offset + $writtenTotal >= $knownTotal) return (int)$written;
                         $progress($offset + $writtenTotal, (int) round(($now - $t0) * 1000), ($contentRangeTotal ?? (int)($responseHeaders['content-length'] ?? 0)) ?: null);
                     } catch (\Throwable $progressError) {
-                        if (!$progressFailureLogged) {
-                            $this->logger->warning('download_progress_checkpoint_failed', ['error'=>$progressError->getMessage()] + $context);
-                            $progressFailureLogged = true;
-                        }
+                        $checkpointError = $progressError;
+                        return 0;
                     }
+                    $lastCommitted = $writtenTotal;
                     $lastProgress = $now;
                 }
                 return (int)$written;
@@ -352,20 +358,13 @@ final class FileDownloader
         ];
 
         curl_close($ch);
+        $flushed = $checkpointError === null && $this->flushCheckpoint($fh);
         fclose($fh);
+        if ($checkpointError !== null) throw $checkpointError;
+        if (!$flushed) throw new \DomainException('ذخیرهٔ فایل موقت روی هاست ناموفق بود.');
 
         $elapsedMs = (int)round((microtime(true) - $t0) * 1000);
 
-        if ($progress !== null) {
-            try {
-                $progress($offset + $writtenTotal, $elapsedMs);
-            } catch (\Throwable $progressError) {
-                if (!$progressFailureLogged) {
-                    $this->logger->warning('download_progress_checkpoint_failed', ['error'=>$progressError->getMessage()] + $context);
-                    $progressFailureLogged = true;
-                }
-            }
-        }
         $safeUrl = $this->safeUrlForLog($url);
 
         $responseValidator = (string)($responseHeaders[strtolower($validatorHeader)] ?? '');
@@ -373,14 +372,11 @@ final class FileDownloader
             $resumeRejected = true;
         }
         if ($resumeRejected && $offset > 0) {
-            @unlink($savePath);
-            $this->logger->warning('download_resume_rejected_restart', ['offset'=>$offset, 'http'=>$code, 'resume_rejected'=>true] + $context);
-            $context['resume_disabled'] = true;
-            return $this->streamDownload($url, $savePath, $context, $maxBytes, $progress, null, $expectedBytes);
+            throw new \DomainException('منبع ادامهٔ امن را تأیید نکرد. برای شروع دوباره، لینک را مجدداً ارسال کنید.');
         }
 
         if ($ok === false || $no !== 0) {
-            if (!$canResume || $tooLarge || $writeFailed || $code < 200 || $code >= 300) {
+            if (!$canResume || $tooLarge) {
                 @unlink($savePath);
                 @unlink($markerPath);
             }
@@ -396,6 +392,10 @@ final class FileDownloader
                 'elapsed_ms' => $elapsedMs,
                 'curl_info'  => $info,
             ] + $context);
+            if ($writeFailed) throw new \DomainException('نوشتن فایل روی هاست متوقف شد. فضای دیسک و مجوز نوشتن را بررسی کنید.');
+            if ($canResume && $writtenTotal > 0 && $code >= 200 && $code < 300 && $progress !== null && ($expectedBytes === null || $offset + $writtenTotal < $expectedBytes)) {
+                $progress($offset + $writtenTotal, $elapsedMs, $contentRangeTotal);
+            }
             if ($tooLarge) throw new DomainException('حجم دریافتی از سقف مجاز این نصب بیشتر است.');
             return false;
         }
@@ -430,7 +430,8 @@ final class FileDownloader
             return false;
         }
 
-        if (is_file($markerPath)) @unlink($markerPath);
+        if ($progress !== null) $progress($finalBytes, $elapsedMs, $expectedFinal ?: null);
+
         $speed = $elapsedMs > 0 ? (int)round($writtenTotal / ($elapsedMs / 1000)) : 0;
 
         $this->logger->debug('download_success', [
@@ -442,6 +443,11 @@ final class FileDownloader
         ] + $context);
 
         return true;
+    }
+
+    private function flushCheckpoint($stream): bool
+    {
+        return function_exists('fsync') ? fsync($stream) : fflush($stream);
     }
 
     private function getFileInfo(string $fileId): ?array

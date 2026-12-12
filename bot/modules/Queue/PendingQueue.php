@@ -62,6 +62,32 @@ final class PendingQueue
         });
     }
 
+    public function findOrRegisterLink(int $userId, string $url, string $id, ?array $job, callable $hasFile): ?array
+    {
+        $key = explode('#', $url, 2)[0];
+        $find = static function (array $all) use ($userId, $key, $hasFile): ?array {
+            foreach (array_reverse($all, true) as $existingId => $item) {
+                if (!is_array($item) || (int)($item['user'] ?? 0) !== $userId) continue;
+                if (explode('#', (string)($item['url'] ?? ''), 2)[0] !== $key) continue;
+                $status = $item['status'] ?? '';
+                if ($status === 'done' && !$hasFile((string)($item['stored_name'] ?? ''))) continue;
+                if ($status === 'pending_confirm' && (int)($item['confirm_expires_at'] ?? 0) <= time()) continue;
+                if (in_array($status, ['pending_confirm', 'accepted', 'queued', 'done'], true)) {
+                    return $item + ['_id' => (string)$existingId];
+                }
+            }
+            return null;
+        };
+        if ($job === null) return $find($this->load());
+        $duplicate = null;
+        $this->storage->mutate($this->file, static function (array $all) use ($find, $id, $job, &$duplicate): array {
+            $duplicate = $find($all);
+            if ($duplicate === null) $all[$id] = $job;
+            return $all;
+        });
+        return $duplicate;
+    }
+
     /** Find a prior Telegram file from this user by Telegram's stable file_unique_id. */
     public function findTelegramDuplicate(int $userId, string $uniqueId): ?array
     {
