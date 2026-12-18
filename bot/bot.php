@@ -39,7 +39,13 @@ try {
     }
     $bot = new \SergiX44\Nutgram\Nutgram($telegramToken);
     $bot->setRunningMode(\SergiX44\Nutgram\RunningMode\Webhook::class);
-    $bot->onMessage(static function () use ($files, $input) { $files->run($input); });
+    $bot->onMessage(static function () use ($files, $input, $bot) {
+        $m=$input["message"]??[];
+        if (($m["chat"]["type"]??"")==="private" && in_array(trim($m["text"]??""),["/destinations","/ftp","/email","مقصدها"],true)) {
+            require_once __DIR__."/app/Destinations.php";
+            Destinations::menu((int)$m["from"]["id"],$bot); return;
+        }
+        $files->run($input); });
     $bot->onCallbackQuery(static function () use ($callbacks, $input, $users, $bot, $logger) {
         $cb = $input['callback_query'];
         $uid = (int)($cb['from']['id'] ?? 0);
