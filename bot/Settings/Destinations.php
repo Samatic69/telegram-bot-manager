@@ -6,12 +6,13 @@ header('Referrer-Policy: no-referrer');
 header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
 $admin=isset($_GET['user']);
 if (!$admin) { http_response_code(403); exit('از دستور /panel در تلگرام استفاده کنید.'); }
+$kind=($_GET['kind']??'')==='email'?'email':'ftp';
 session_start();
 if (($_SESSION['is_authenticated'] ?? false)!==true) { http_response_code(403); exit; }
 try {
     $uid=(int)$_GET['user'];
     $d=new Destinations($uid);
-} catch(Throwable $e) { http_response_code(403); exit('دسترسی معتبر نیست. وضعیت کاربر را بررسی کنید یا از ربات لینک جدید بگیرید.'); }
+} catch(Throwable $e) { http_response_code(403); exit('دسترسی معتبر نیست. وضعیت کاربر را بررسی کنید.'); }
 $base='Destinations.php?'.($admin?'user='.$uid:'open=1');
 $csrf=$_SESSION['dest_csrf']??=bin2hex(random_bytes(24));
 if ($_SERVER['REQUEST_METHOD']==='POST') {
