@@ -96,7 +96,7 @@ final class Destinations
         try {
             $d=new self($uid);
             $buttons=[];
-            foreach (['ftp'=>'🚀 تنظیمات FTP','email'=>'📧 تنظیمات ایمیل'] as $k=>$label) {
+            foreach (['ftp'=>'🚀 افزودن و مدیریت FTP','email'=>'📧 افزودن و مدیریت ایمیل'] as $k=>$label) {
                 if (!$d->allowed[$k]) continue;
                 $token=bin2hex(random_bytes(32));
                 $d->db->exec('DELETE FROM tickets WHERE expires<'.time());
@@ -105,11 +105,11 @@ final class Destinations
                 $buttons[]=[['text'=>$label,'url'=>$url]];
             }
         } catch (Throwable $e) { $buttons=[]; }
-        if (!$buttons) { $bot->sendMessage(text:'تنظیمات مقصد برای شما در دسترس نیست.',chat_id:$uid); return; }
+        if (!$buttons) { $bot->sendMessage(text:'پنل مقصدها در دسترس نیست. از مدیر بخواهید دسترسی FTP یا ایمیل شما را بررسی کند.',chat_id:$uid); return; }
         $cfg=require dirname(__DIR__).'/Settings/config.php';
         $ch=curl_init('https://api.telegram.org/bot'.$cfg['telegram']['API_KEY'].'/sendMessage');
         curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>8,CURLOPT_POSTFIELDS=>[
-            'chat_id'=>$uid,'text'=>'مدیریت مقصدها • لینک شخصی و یک‌بارمصرف است و ۵ دقیقه اعتبار دارد. آن را به اشتراک نگذارید.',
+            'chat_id'=>$uid,'text'=>'👤 پنل من • برای ثبت یا ویرایش مقصد، سرویس را انتخاب کنید. برای دریافت لینک تازه /panel را بزنید. لینک شخصی و یک‌بارمصرف است و ۵ دقیقه اعتبار دارد. آن را به اشتراک نگذارید.',
             'reply_markup'=>json_encode(['inline_keyboard'=>$buttons])]]);
         curl_exec($ch);
     }

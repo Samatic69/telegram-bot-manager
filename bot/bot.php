@@ -41,7 +41,7 @@ try {
     $bot->setRunningMode(\SergiX44\Nutgram\RunningMode\Webhook::class);
     $bot->onMessage(static function () use ($files, $input, $bot) {
         $m=$input["message"]??[];
-        if (($m["chat"]["type"]??"")==="private" && in_array(trim($m["text"]??""),["/destinations","/ftp","/email","مقصدها"],true)) {
+        if (($m["chat"]["type"]??"")==="private" && in_array(trim($m["text"]??""),["/start","/panel","👤 پنل من","/destinations","/ftp","/email","مقصدها"],true)) {
             require_once __DIR__."/app/Destinations.php";
             Destinations::menu((int)$m["from"]["id"],$bot); return;
         }
@@ -49,6 +49,14 @@ try {
     $bot->onCallbackQuery(static function () use ($callbacks, $input, $users, $bot, $logger) {
         $cb = $input['callback_query'];
         $uid = (int)($cb['from']['id'] ?? 0);
+        if (($cb['data']??'')==='my_destinations') {
+            $bot->answerCallbackQuery(callback_query_id:$cb['id']);
+            if (($cb['message']['chat']['type']??'')==='private' && (int)$cb['message']['chat']['id']===$uid) {
+                require_once __DIR__.'/app/Destinations.php';
+                Destinations::menu($uid,$bot);
+            }
+            return;
+        }
         if ($users->isAllowed($uid) && preg_match('/^(accept|cancel)(?:_group)?:/', $cb['data'] ?? '')) {
             $queue=new WorkQueue();
             $lock=fopen(__DIR__.'/tmp/queue/approval.lock','c');

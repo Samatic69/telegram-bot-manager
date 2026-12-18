@@ -355,7 +355,9 @@ $users = $db['users'];
                     <?php foreach ($users as $i => $u): ?>
                         <tr>
                             <td><?= $i ?></td>
-                            <td><?= (int)$u['id'] ?><br><a href="Destinations.php?user=<?= (int)$u['id'] ?>">خدمات و مقصدها</a></td>
+                            <td><?= (int)$u['id'] ?><br><?php if(strtolower($u['status'])==='active' && strtolower($u['role'])!=='system'): ?>
+<a class="btn btn-sm btn-primary" href="Destinations.php?user=<?= (int)$u['id'] ?>"><?= strtolower($u['role'])==='user'?'ارتقای کاربر و خدمات':'مدیریت مقصدها' ?></a>
+<?php endif ?></td>
                             <td>@<?= htmlspecialchars((string)$u['username'], ENT_QUOTES, 'UTF-8') ?></td>
                             <td><?= htmlspecialchars((string)$u['role'], ENT_QUOTES, 'UTF-8') ?></td>
                             <td><?= htmlspecialchars((string)$u['system_type'], ENT_QUOTES, 'UTF-8') ?></td>

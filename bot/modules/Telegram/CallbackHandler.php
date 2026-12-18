@@ -342,8 +342,16 @@ final class CallbackHandler
             null,
             $url
         );
+        $keyboard=MessageTheme::deleteKeyboard($jobId);
+        try {
+            require_once dirname(__DIR__,2).'/app/Destinations.php';
+            $profile=new Destinations($chatId);
+            if (in_array(true,$profile->allowed,true)) {
+                array_unshift($keyboard['inline_keyboard'],[['text'=>'👤 پنل من · افزودن مقصد','callback_data'=>'my_destinations']]);
+            }
+        } catch (Throwable $e) { /* Download delivery remains available without profiles. */ }
         $response=$this->messenger->editMessageText($chatId, $mid, $text, [
-            'reply_markup' => MessageTheme::deleteKeyboard($jobId),
+            'reply_markup' => $keyboard,
             'disable_web_page_preview' => true,
         ]);
         $this->requireDelivery($response);
