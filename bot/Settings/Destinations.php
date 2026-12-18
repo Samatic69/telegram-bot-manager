@@ -5,30 +5,11 @@ header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
 header("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
 $admin=isset($_GET['user']);
-if (!$admin) {
-    session_name('DestinationSession');
-    session_set_cookie_params(['secure'=>true,'httponly'=>true,'samesite'=>'Lax']);
-}
+if (!$admin) { http_response_code(403); exit('از دستور /panel در تلگرام استفاده کنید.'); }
 session_start();
-if ($admin && ($_SESSION['is_authenticated'] ?? false)!==true) { http_response_code(403); exit; }
-$kind=($_GET['kind']??'')==='email'?'email':'ftp';
-if (!$admin && $_SERVER['REQUEST_METHOD']==='GET' && !isset($_GET['open'])) {
-    echo '<meta charset="utf-8"><form method="post"><input type="hidden" name="ticket"></form><script>document.forms[0].ticket.value=location.hash.slice(1);history.replaceState(null,"",location.pathname+location.search);document.forms[0].submit()</script>';
-    exit;
-}
+if (($_SESSION['is_authenticated'] ?? false)!==true) { http_response_code(403); exit; }
 try {
-    if (!$admin && isset($_POST['ticket'])) {
-        [$uid,$key]=array_pad(explode('.',$_POST['ticket'],2),2,'');
-        $d=new Destinations((int)$uid);
-        $q=$d->db->prepare('DELETE FROM tickets WHERE uid=? AND hash=? AND expires>=?');
-        $q->execute([(int)$uid,hash('sha256',$key),time()]);
-        if ($q->rowCount()!==1) throw new DomainException();
-        session_regenerate_id(true);
-        $_SESSION=['uid'=>(int)$uid,'until'=>time()+600];
-        header('Location: Destinations.php?open=1&kind='.$kind, true,303); exit;
-    }
-    if (!$admin && ($_SESSION['until']??0)<time()) throw new DomainException();
-    $uid=(int)($admin?$_GET['user']:$_SESSION['uid']);
+    $uid=(int)$_GET['user'];
     $d=new Destinations($uid);
 } catch(Throwable $e) { http_response_code(403); exit('دسترسی معتبر نیست. وضعیت کاربر را بررسی کنید یا از ربات لینک جدید بگیرید.'); }
 $base='Destinations.php?'.($admin?'user='.$uid:'open=1');

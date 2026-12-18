@@ -39,24 +39,33 @@ try {
     }
     $bot = new \SergiX44\Nutgram\Nutgram($telegramToken);
     $bot->setRunningMode(\SergiX44\Nutgram\RunningMode\Webhook::class);
-    $bot->onMessage(static function () use ($files, $input, $bot) {
-        $m=$input["message"]??[];
-        if (($m["chat"]["type"]??"")==="private" && in_array(trim($m["text"]??""),["/start","/panel","👤 پنل من","/destinations","/ftp","/email","مقصدها"],true)) {
-            require_once __DIR__."/app/Destinations.php";
-            Destinations::menu((int)$m["from"]["id"],$bot); return;
+    require_once __DIR__.'/app/ChatPanel.php';
+    $msg=$input['message']??[];
+    $callback=$input['callback_query']??[];
+    $uid=(int)($msg['from']['id']??$callback['from']['id']??0);
+    $panel=new ChatPanel($telegramToken,$uid);
+    $handled=false;
+    if ($uid>0 && ($msg['chat']['type']??'')==='private' && !isset($msg['text'])) {
+        $handled=true;
+        try {
+            $logger->info('telegram_media_received',['message_id'=>(int)$msg['message_id']]);
+            $files->run($input);
+        } catch(Throwable $failure) {
+            $logger->error('telegram_media_failed',['class'=>get_class($failure),'file'=>basename($failure->getFile()),'line'=>$failure->getLine()]);
+            $panel->say('دریافت فایل انجام نشد. مدیر می‌تواند گزارش telegram_media_failed را بررسی کند.');
         }
-        $files->run($input); });
+    } elseif ($uid>0 && (isset($msg['text']) || ($callback['data']??'')==='my_destinations' || str_starts_with($callback['data']??'','dest:'))) {
+        try { $handled=$panel->handle($input); }
+        catch(Throwable $failure) {
+            $handled=true;
+            error_log('panel_error '.get_class($failure).' line '.$failure->getLine());
+            $panel->say('پنل در دسترس نیست. دوباره /panel را بزن.');
+        }
+    }
+    $bot->onMessage(static function () use ($files,$input) { $files->run($input); });
     $bot->onCallbackQuery(static function () use ($callbacks, $input, $users, $bot, $logger) {
         $cb = $input['callback_query'];
         $uid = (int)($cb['from']['id'] ?? 0);
-        if (($cb['data']??'')==='my_destinations') {
-            $bot->answerCallbackQuery(callback_query_id:$cb['id']);
-            if (($cb['message']['chat']['type']??'')==='private' && (int)$cb['message']['chat']['id']===$uid) {
-                require_once __DIR__.'/app/Destinations.php';
-                Destinations::menu($uid,$bot);
-            }
-            return;
-        }
         if ($users->isAllowed($uid) && preg_match('/^(accept|cancel)(?:_group)?:/', $cb['data'] ?? '')) {
             $queue=new WorkQueue();
             $lock=fopen(__DIR__.'/tmp/queue/approval.lock','c');
@@ -83,7 +92,7 @@ try {
         }
         $callbacks->handle($cb);
     });
-    $bot->run();
+    if (!$handled) $bot->run();
     echo json_encode(['ok'=>true]);
     if (function_exists('fastcgi_finish_request')) {
         fastcgi_finish_request();

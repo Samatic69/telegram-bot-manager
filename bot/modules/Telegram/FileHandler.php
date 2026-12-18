@@ -368,9 +368,15 @@ final class TelegramFileHandler
                 $status = (string)($duplicate['status'] ?? '');
                 $dispatch = $status === 'pending_confirm' ? $this->workQueue->getJob((string)$duplicate['_id']) : null;
                 if ($status === 'pending_confirm') {
-                    if ($dispatch !== null && in_array($dispatch['state'], ['waiting', 'running', 'retry_wait'], true)) return;
+                    if ($dispatch !== null && in_array($dispatch['state'], ['waiting', 'running', 'retry_wait'], true)) {
+                        $this->messenger->sendMessage($uid,'⏳ این فایل در صف یا در حال دانلود است.');
+                        return;
+                    }
                     if ($dispatch === null && (int)($duplicate['confirm_message_id'] ?? 0) > 0
-                        && (int)($duplicate['confirm_expires_at'] ?? 0) > time()) return;
+                        && (int)($duplicate['confirm_expires_at'] ?? 0) > time()) {
+                        $this->messenger->sendMessage($uid,'این فایل منتظر تأیید است. روی پیام قبلی تأیید را بزنید.', ['reply_parameters'=>json_encode(['message_id'=>(int)$duplicate['confirm_message_id'],'allow_sending_without_reply'=>true])]);
+                        return;
+                    }
                 } elseif ($status !== 'done' || $completedFileExists) {
                     $this->respondToDuplicate($uid, $duplicate);
                     return;
@@ -410,6 +416,7 @@ final class TelegramFileHandler
 
         if (empty($sent['ok']) || $confirmMid <= 0) {
             $this->queue->del($jobId);
+            $this->messenger->sendMessage($uid,'خطا در نمایش مشخصات فایل. دوباره ارسال کنید.');
             $this->logger->error('file_confirmation_message_failed', ['job_id' => $jobId]);
             return;
         }
@@ -452,7 +459,7 @@ final class TelegramFileHandler
             $job['stored_name'] = $job['stored_name'] ?? '';
             if ($job['stored_name'] === '' && !empty($dispatch['payload']['stored_name'])) $job['stored_name'] = $dispatch['payload']['stored_name'];
         }
-        $this->messenger->sendMessage($userId, "این لینک قبلاً ثبت شده است. وضعیت درخواست قبلی: " . ($state !== '' ? $state : $status) . "");
+        $this->messenger->sendMessage($userId, "این درخواست قبلاً ثبت شده است. وضعیت درخواست قبلی: " . ($state !== '' ? $state : $status) . "");
     }
 
     /**
