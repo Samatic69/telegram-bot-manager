@@ -416,9 +416,9 @@ final class TelegramFileHandler
 
         if (empty($sent['ok']) || $confirmMid <= 0) {
             $this->queue->del($jobId);
-            $this->messenger->sendMessage($uid,'خطا در نمایش مشخصات فایل. دوباره ارسال کنید.');
+
             $this->logger->error('file_confirmation_message_failed', ['job_id' => $jobId]);
-            return;
+            throw new RuntimeException('file_confirmation_message_failed');
         }
         $this->queue->update($jobId, static function (array $job) use ($confirmMid): array {
             $job['confirm_message_id'] = $confirmMid;

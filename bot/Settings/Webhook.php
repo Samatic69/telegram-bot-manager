@@ -137,6 +137,12 @@ $lastErrorDate = (int)($info['last_error_date'] ?? 0);
 </head>
 <body><main class="tm-settings">
   <section class="card">
+  <?php $in=json_decode((string)@file_get_contents($root.'/tmp/inbound-status.json'),true)?:[];
+  $desc=['start_reply'=>'درخواست شروع رسید و پاسخ آماده شد','file_handled'=>'پردازش اولیه فایل پایان یافت','link_handled'=>'پردازش پیام متنی پایان یافت','panel_handled'=>'درخواست پنل پردازش شد','setup_pending'=>'نصب کامل نشده است','services'=>'آماده‌سازی صف و سرویس‌ها','dispatch_handled'=>'پردازش دکمه پایان یافت'];
+  $code=$in['stage']??'';
+  ?>
+  <div class="row"><span class="label">آخرین درخواست معتبر</span><span class="value"><?=htmlspecialchars($code?($desc[$code]??$code).' · '.date('Y-m-d H:i:s',(int)$in['time']).' '.($in['location']??''):'هنوز در این نسخه ثبت نشده است',ENT_QUOTES,'UTF-8')?></span></div>
+  <?php if(is_file($root.'/tmp/upgrade-active')): ?><p>ارتقا در جریان است. وضعیت را در بخش به‌روزرسانی بررسی کنید.</p><?php endif ?>
     <h1>سلامت اتصال تلگرام</h1>
     <p class="muted">وضعیت وب‌هوک همین نصب را ببینید یا دوباره تنظیم کنید. توکن و secret نمایش داده نمی‌شوند.</p>
     <?php if ($error !== ''): ?><div class="alert error" role="alert"><?=htmlspecialchars($error, ENT_QUOTES, 'UTF-8')?></div><?php endif; ?>

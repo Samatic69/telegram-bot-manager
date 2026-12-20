@@ -1,67 +1,73 @@
 <?php
-//bot.php
 declare(strict_types=1);
+
+function recordInbound(string $stage, ?Throwable $fault=null): void {
+    $data=['time'=>time(),'stage'=>$stage];
+    if ($fault) $data['location']=basename($fault->getFile()).':'.$fault->getLine().' '.get_class($fault);
+    @file_put_contents(__DIR__.'/tmp/inbound-status.json',json_encode($data),LOCK_EX);
+}
 require_once __DIR__.'/app/UpgradeGate.php';
 enterBotRuntime();
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-cache, must-revalidate');
 
-require_once __DIR__.'/app/services.php';
-require_once __DIR__.'/app/WorkQueue.php';
-require_once __DIR__.'/app/run.php';
 try {
-    $settings = new SettingsManager(__DIR__ . '/Settings/config.php');
-    $telegramToken = (string)$settings->get('telegram.API_KEY', '');
-    if ($telegramToken === '' || str_contains($telegramToken, 'REPLACE_WITH')) {
-        throw new RuntimeException('ابتدا توکن جدید تلگرام را در Settings/config.php وارد کنید.');
-    }
-    $webhookSecret = (string)$settings->get('telegram.webhook_secret', '');
-    if ($webhookSecret === '' || str_contains($webhookSecret, 'REPLACE_WITH') || !preg_match('/^[A-Za-z0-9_-]{1,256}$/', $webhookSecret)) {
-        throw new RuntimeException('برای فعال‌سازی امن، telegram.webhook_secret را تنظیم کنید.');
-    }
+    $stage='config';
+    $cfg=require __DIR__.'/Settings/config.php';
+    $telegramToken=(string)($cfg['telegram']['API_KEY']??'');
+    $webhookSecret=(string)($cfg['telegram']['webhook_secret']??'');
+    if (!$telegramToken || !preg_match('/^[A-Za-z0-9_-]{1,256}$/D',$webhookSecret) || str_contains($webhookSecret,'REPLACE_WITH')) throw new RuntimeException();
     $receivedSecret = (string)($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? '');
     if (!hash_equals($webhookSecret, $receivedSecret)) {
         http_response_code(403);
         echo json_encode(['ok' => false, 'error' => 'forbidden'], JSON_UNESCAPED_UNICODE);
         exit;
     }
-    date_default_timezone_set($settings->get('log.timezone', 'Asia/Tehran'));
-
-    require_once __DIR__.'/vendor/autoload.php';
-    [$files, $callbacks, $users, $logger] = services($settings);
-    $input = json_decode(file_get_contents('php://input'), true, 512, JSON_THROW_ON_ERROR);
-    $pendingPath=__DIR__.'/tmp/setup-pending.php';
-    if (is_file($pendingPath) && !is_file(__DIR__.'/tmp/installed.lock')) {
-        // During setup, acknowledge updates without running bot actions.
-        // The owner proves access by receiving and entering the OTP in the panel.
-        echo json_encode(['ok'=>true]);exit;
+    $stage='input';
+    recordInbound($stage);
+    $input=json_decode(file_get_contents('php://input'),true,512,JSON_THROW_ON_ERROR);
+    if (is_file(__DIR__.'/tmp/setup-pending.php') && !is_file(__DIR__.'/tmp/installed.lock')) {
+        recordInbound('setup_pending');
+        exit('{"ok":true}');
     }
+    $msg=$input['message']??[];
+    $cb=$input['callback_query']??[];
+    $uid=(int)($msg['from']['id']??$cb['from']['id']??0);
+    $private=$uid>0 && ($msg['chat']['type']??'')==='private' && (int)$msg['chat']['id']===$uid;
+    $cmd=trim((string)($msg['text']??''));
+    if ($private && preg_match('~^/start(?:@\w+)?(?:\s.*)?$~su',$cmd)) {
+        recordInbound('start_reply');
+        exit(json_encode(['method'=>'sendMessage','chat_id'=>$uid,'text'=>"👋 ربات آماده دریافت پیام است.\nیک فایل یا لینک بفرست یا /panel را بزن.",'reply_markup'=>['inline_keyboard'=>[[['text'=>'👤 پنل من','callback_data'=>'my_destinations']]]]]));
+    }
+    $media=array_intersect_key($msg,array_flip(['document','photo','video','audio','voice','animation','video_note','sticker']));
+    if (!$media && (($private && isset($msg['text'])) || ($cb['data']??'')==='my_destinations' || str_starts_with($cb['data']??'','dest:'))) {
+        $stage='panel';
+        require_once __DIR__.'/app/ChatPanel.php';
+        if ((new ChatPanel($telegramToken,$uid))->handle($input)) {
+            recordInbound('panel_handled');
+            exit('{"ok":true}');
+        }
+    }
+    $stage='services';
+    recordInbound($stage);
+    require_once __DIR__.'/app/services.php';
+    require_once __DIR__.'/app/run.php';
+    $settings=new SettingsManager(__DIR__.'/Settings/config.php');
+    date_default_timezone_set($settings->get('log.timezone','Asia/Tehran'));
+    [$files,$callbacks,$users,$logger]=services($settings);
+    if ($private) {
+        $stage=$media?'file':'link';
+        recordInbound($stage);
+        if (isset($msg['video_note']) && !isset($msg['video'])) $input['message']['video']=$msg['video_note'];
+        if (!isset($msg['document']) && isset($msg['animation'])) $input['message']['document']=$msg['animation'];
+        $files->run($input);
+        recordInbound($stage.'_handled');
+    } else {
+        $stage='dispatch';
+        require_once __DIR__.'/vendor/autoload.php';
     $bot = new \SergiX44\Nutgram\Nutgram($telegramToken);
     $bot->setRunningMode(\SergiX44\Nutgram\RunningMode\Webhook::class);
-    require_once __DIR__.'/app/ChatPanel.php';
-    $msg=$input['message']??[];
-    $callback=$input['callback_query']??[];
-    $uid=(int)($msg['from']['id']??$callback['from']['id']??0);
-    $panel=new ChatPanel($telegramToken,$uid);
-    $handled=false;
-    if ($uid>0 && ($msg['chat']['type']??'')==='private' && !isset($msg['text'])) {
-        $handled=true;
-        try {
-            $logger->info('telegram_media_received',['message_id'=>(int)$msg['message_id']]);
-            $files->run($input);
-        } catch(Throwable $failure) {
-            $logger->error('telegram_media_failed',['class'=>get_class($failure),'file'=>basename($failure->getFile()),'line'=>$failure->getLine()]);
-            $panel->say('دریافت فایل انجام نشد. مدیر می‌تواند گزارش telegram_media_failed را بررسی کند.');
-        }
-    } elseif ($uid>0 && (isset($msg['text']) || ($callback['data']??'')==='my_destinations' || str_starts_with($callback['data']??'','dest:'))) {
-        try { $handled=$panel->handle($input); }
-        catch(Throwable $failure) {
-            $handled=true;
-            error_log('panel_error '.get_class($failure).' line '.$failure->getLine());
-            $panel->say('پنل در دسترس نیست. دوباره /panel را بزن.');
-        }
-    }
     $bot->onMessage(static function () use ($files,$input) { $files->run($input); });
     $bot->onCallbackQuery(static function () use ($callbacks, $input, $users, $bot, $logger) {
         $cb = $input['callback_query'];
@@ -92,7 +98,9 @@ try {
         }
         $callbacks->handle($cb);
     });
-    if (!$handled) $bot->run();
+    $bot->run();
+    recordInbound('dispatch_handled');
+    }
     echo json_encode(['ok'=>true]);
     if (function_exists('fastcgi_finish_request')) {
         fastcgi_finish_request();
@@ -101,8 +109,11 @@ try {
     }
     try { processBatch(8, 40, 'webhook'); } catch (Throwable $e) { error_log('post-webhook queue runner failed: ' . get_class($e)); }
 } catch (Throwable $e) {
-    $logger = $logger ?? new Logger(['log'=>['log_file'=>'yes', 'log_file_name'=>'emergency.log', 'log_type'=>'advanced', 'timezone'=>'Asia/Tehran']]);
-    $logger->error('Top-level error', ['error'=>$e->getMessage(), 'trace'=>$e->getTraceAsString()]);
-    http_response_code(500);
-    echo json_encode(['ok'=>false, 'error'=>'internal_error'], JSON_UNESCAPED_UNICODE);
+    recordInbound($stage.'_error',$e);
+    if (!empty($private)) {
+        echo json_encode(['method'=>'sendMessage','chat_id'=>$uid,'text'=>'پردازش متوقف شد. کد پیگیری برای مدیر: '.$stage.'_error']);
+    } else {
+        http_response_code(500);
+        echo '{"ok":false}';
+    }
 }
