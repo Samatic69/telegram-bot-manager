@@ -52,7 +52,7 @@ jobs:
           rm -rf tmp/queue tmp/logs tmp/cache
       - run: bash tests/inbound.sh
       - name: Reproduce actual GitHub ZIP upgrades
-        if: github.event.head_commit.message == 'Check published packages through real updater'
+        if: github.event.head_commit.message == 'Trace release marker during interrupted upgrade'
         run: bash tests/upgrade-inbound.sh
       - name: Check mobile settings layout in Chrome
         if: matrix.php == '8.3'
