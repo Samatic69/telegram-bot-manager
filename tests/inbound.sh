@@ -23,3 +23,16 @@ post '"document":{"file_name":"test.pdf","file_size":1024,"file_id":"abc","file_
 grep -q 'accept:' out.log
 grep -q pending_confirm tmp/queue/pending_jobs.json
 echo inbound-confirmation-ok
+
+touch tmp/upgrade-active
+code=$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Telegram-Bot-Api-Secret-Token: local_secret' -d '{}' http://127.0.0.1:19877/bot.php)
+echo "upgrade marker status=$code"
+test "$code" = 503
+rm tmp/upgrade-active
+code=$(curl -s -o /dev/null -w '%{http_code}' -d '{}' http://127.0.0.1:19877/bot.php)
+echo "missing header status=$code"
+test "$code" = 403
+touch tmp/setup-pending.php
+post '"text":"/start"'
+grep -q setup_pending tmp/inbound-status.json
+echo setup-pending-no-reply
