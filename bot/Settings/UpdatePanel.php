@@ -15,6 +15,48 @@ require_once $root.'/app/GitHubRelease.php';
 require_once $root.'/app/ReleaseTime.php';
 function esc(string $value): string { return htmlspecialchars($value, ENT_QUOTES|ENT_SUBSTITUTE, 'UTF-8'); }
 function csrfField(string $token): void { echo '<input type="hidden" name="csrf" value="'.esc($token).'">'; }
+
+// Keep the rc.6 recovery kernel byte-compatible. Only continue an authenticated operation.
+function advanceUpgrade(Upgrade $up, GitHubRelease $client, string $action): void {
+    ignore_user_abort(true);
+    $limit=(int)ini_get('max_execution_time');
+    $until=microtime(true)+($limit>0 ? max(1,min(9,$limit-5)) : 9);
+    $before=$up->state();
+    for ($i=0;$i<32;$i++) {
+        if (!in_array($before['phase'],['ready','apply','rollback','finalizing'],true)) return;
+        try {
+            $up->action($action,null,$client);
+        } catch (Throwable $e) {
+            $failed=$up->state();
+            // A busy gate, lost lock or interrupted request is resumable. Never undo another worker.
+            if ($failed['phase']!=='apply' || $action!=='next'
+                || !in_array($e->getMessage(),['بررسی نسخه ناموفق بود.','بررسی سلامت صف ناموفق بود.','خواندن فایل بسته ناموفق بود.','بسته در دسترس نیست؛ بازیابی را انتخاب کنید.'],true)) throw $e;
+            $up->action('restore',null,$client);
+        }
+        $after=$up->state();
+        if (microtime(true)>=$until || $after['version']!==$before['version'] ||
+            ($after['folder']??null)!==($before['folder']??null)) return;
+        $before=$after;
+        $action='next';
+    }
+}
+function runtimeReport(string $root): string {
+    try {
+        if (is_file($root.'/tmp/upgrade-active')) return 'توقف موقت ربات هنوز فعال است.';
+        if (is_file($root.'/tmp/setup-pending.php') && !is_file($root.'/tmp/installed.lock')) return 'راه‌اندازی اولیه هنوز کامل نشده است.';
+        foreach (['bot.php','app/services.php','app/run.php','app/ChatPanel.php','app/Destinations.php','modules/Telegram/FileHandler.php','vendor/autoload.php'] as $file) {
+            if (!is_readable($root.'/'.$file)) return 'فایل قابل خواندن نیست · '.$file;
+            if (str_ends_with($file,'.php') && function_exists('token_get_all')) token_get_all(file_get_contents($root.'/'.$file),TOKEN_PARSE);
+        }
+        if (!is_writable($root.'/tmp') || !is_writable($root.'/tmp/queue')) return 'امکان نوشتن در پوشهٔ صف وجود ندارد.';
+        $cfg=require $root.'/Settings/config.php';
+        if (empty($cfg['telegram']['API_KEY']) || !preg_match('/^[A-Za-z0-9_-]{1,256}$/D',$cfg['telegram']['webhook_secret']??'')) return 'تنظیمات اتصال تلگرام ناقص است.';
+        $db=new PDO('sqlite:'.$root.'/tmp/queue/dispatch.sqlite');
+        $db->exec('PRAGMA query_only=ON');
+        $db->query('SELECT id,state FROM items LIMIT 1');
+        return 'فایل‌های اصلی، تنظیمات محلی و دسترسی به صف بررسی شدند. برای بررسی اتصال تلگرام، مدیریت وب‌هوک را باز کنید.';
+    } catch (Throwable $e) { return 'بررسی محلی کامل نشد · '.get_class($e); }
+}
 $default = ($_COOKIE['tbm_update_channel'] ?? '') === 'preview' ? 'preview' : 'stable';
 $channel = ($_GET['channel'] ?? $default) === 'preview' ? 'preview' : 'stable';
 $chosenChannel = in_array($_GET['channel'] ?? '', ['stable','preview'], true);
@@ -67,7 +109,8 @@ try {
         if ($action === 'restore' && (($_POST['confirm_restore'] ?? '') !== 'yes' || $state['phase']==='finalizing')) {
             throw new RuntimeException('بازگردانی به تأیید مدیر نیاز دارد.');
         }
-        if (in_array($action,['next','restore','start'],true)) $up->action($action,$release,$client);
+        if ($action==='start') $up->action('start',$release,$client);
+        elseif (in_array($action,['next','restore'],true)) advanceUpgrade($up,$client,$action);
         if ($action === 'start') {
             session_start(); $_SESSION['upgrade_origin']=['from'=>$current,'to'=>$release['version']]; session_write_close();
         }
@@ -103,17 +146,20 @@ $from = ($origin['to'] ?? null) === $target ? ($origin['from'] ?? '') : '';
 <p><?=esc($steps[$phase])?></p>
 <?php if ($phase==='apply' && $total): ?><progress aria-label="فایل‌های انجام‌شده" max="<?=$total?>" value="<?=$index?>"></progress><p><?=floor(100*$index/$total)?>٪ از فایل‌ها · <?=$index?> از <?=$total?> فایل</p>
 <?php elseif ($phase==='rollback'): ?><p><?=$index?> فایل برای بررسی و بازگردانی باقی مانده است.</p><?php endif;?>
-<p id="work-hint"><?=$error?'پس از رفع مشکل، عملیات را ادامه دهید.':'صفحه را باز نگه دارید؛ مرحلهٔ بعد خودکار شروع می‌شود.'?></p>
+<p id="work-hint"><?=$error?'پس از رفع مشکل، عملیات را ادامه دهید.':'تا نمایش نتیجه، صفحه را باز نگه دارید. اگر ارتباط قطع شد، از همین صفحه ادامه دهید.'?></p>
 <form method="post" id="advance"><?php csrfField($csrf); ?><input type="hidden" name="action" value="next"><div class="tm-actions"><button class="action-button save">ادامهٔ نصب یا بازیابی <bdi><?=esc($target)?></bdi></button><a class="action-button exit" href="Dashboard.php">بازگشت به داشبورد</a></div></form>
 <?php if (!$error): ?><script>
-const advance=document.querySelector('#advance');advance.hidden=true;
-let timer=setTimeout(()=>advance.requestSubmit(),900);
+const advance=document.querySelector('#advance');
+advance.addEventListener('submit',()=>{clearTimeout(timer);advance.hidden=true});
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+let timer=setTimeout(()=>{if(navigator.onLine && !document.querySelector('.recovery[open]'))advance.requestSubmit()},900);
 addEventListener('offline',()=>{clearTimeout(timer);advance.hidden=false;document.querySelector('#work-hint').textContent='ارتباط قطع شد. پس از اتصال، ادامه را بزنید.'});
 </script><?php endif; ?>
 <?php if (in_array($phase,['ready','apply'],true)): ?><details class="recovery"><summary>گزینه‌های بازیابی</summary><form method="post"><?php csrfField($csrf); ?><label><input type="checkbox" required name="confirm_restore" value="yes"> ارتقا متوقف و فایل‌های قبلی بازگردانده شوند.</label><button type="button" onclick="this.closest(\x27details\x27).open=false">انصراف از بازیابی</button><button name="action" value="restore">تأیید بازگردانی</button></form></details>
 <script>document.querySelector('.recovery').addEventListener('toggle',e=>{if(e.target.open){if(typeof timer!=='undefined')clearTimeout(timer);document.querySelector('#advance').hidden=true;document.querySelector('#work-hint').textContent='برای ادامهٔ عملیات، بخش بازیابی را ببندید.'}else{document.querySelector('#advance').hidden=false;document.querySelector('#work-hint').textContent='برای ادامهٔ همین عملیات، دکمهٔ ادامه را بزنید.'}})</script><?php endif;?></section>
 <?php else: ?><section class="up-card"><h2>نسخهٔ نصب‌شده <bdi><?=esc($current)?></bdi></h2>
-<?php if ($phase==='done' && $target===$current): ?><p role="status">ارتقا <?php if($from): ?>از <bdi><?=esc($from)?></bdi> <?php endif;?>به <bdi><?=esc($target)?></bdi> با موفقیت انجام شد.</p><p>آخرین ارتقای موفق · <time><?=esc(releaseTimeTehran(gmdate('Y-m-d\TH:i:s\Z',$state['time'])))?></time> به وقت تهران</p>
+<?php if ($phase==='done' && $target===$current): ?>
+<p><?=esc(runtimeReport($root))?> <a href="Webhook.php">مدیریت وب‌هوک</a></p><p role="status">ارتقا <?php if($from): ?>از <bdi><?=esc($from)?></bdi> <?php endif;?>به <bdi><?=esc($target)?></bdi> با موفقیت انجام شد.</p><p>آخرین ارتقای موفق · <time><?=esc(releaseTimeTehran(gmdate('Y-m-d\TH:i:s\Z',$state['time'])))?></time> به وقت تهران</p>
 <?php elseif ($phase==='done'): ?><p role="alert">نسخهٔ ثبت‌شده در گزارش ارتقا با نسخهٔ نصب‌شده تفاوت دارد.</p>
 <?php elseif ($phase==='restored'): ?><p>نسخهٔ قبلی بازیابی شد.</p><?php endif;?></section>
 <?php if (!$finished || !in_array($phase,['done','restored'],true)): ?>

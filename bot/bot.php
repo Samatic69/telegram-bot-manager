@@ -51,6 +51,7 @@ try {
     }
     $stage='services';
     recordInbound($stage);
+    require_once __DIR__.'/vendor/autoload.php';
     require_once __DIR__.'/app/services.php';
     require_once __DIR__.'/app/run.php';
     $settings=new SettingsManager(__DIR__.'/Settings/config.php');
