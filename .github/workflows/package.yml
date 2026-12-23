@@ -50,6 +50,7 @@ jobs:
           php ../tests/releases.php
           php ../tests/release_manifest.php
           rm -rf tmp/queue tmp/logs tmp/cache
+      - run: bash tests/inbound.sh
       - name: Check mobile settings layout in Chrome
         if: matrix.php == '8.3'
         run: |
