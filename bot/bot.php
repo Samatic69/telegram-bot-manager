@@ -36,7 +36,16 @@ try {
     $uid=(int)($msg['from']['id']??$cb['from']['id']??0);
     $private=$uid>0 && ($msg['chat']['type']??'')==='private' && (int)$msg['chat']['id']===$uid;
     $cmd=trim((string)($msg['text']??''));
-    if ($private && preg_match('~^/start(?:@\w+)?(?:\s.*)?$~su',$cmd)) {
+    $folderInput=false;
+    if ($private && $cmd==='/start' && is_file(__DIR__.'/tmp/destinations/profiles.sqlite')) {
+        try {
+            $check=new PDO('sqlite:'.__DIR__.'/tmp/destinations/profiles.sqlite');
+            $dialog=$check->query("SELECT data FROM dialogs WHERE uid=$uid AND expires>=".time())->fetchColumn();
+            $folderInput=(json_decode((string)$dialog,true)['field']??'')==='folder';
+            unset($check);
+        } catch(Throwable) {}
+    }
+    if (!$folderInput && $private && preg_match('~^/start(?:@\w+)?(?:\s.*)?$~su',$cmd)) {
         recordInbound('start_reply');
         exit(json_encode(['method'=>'sendMessage','chat_id'=>$uid,'text'=>"👋 ربات آماده دریافت پیام است.\nیک فایل یا لینک بفرست یا /panel را بزن.",'reply_markup'=>['inline_keyboard'=>[[['text'=>'👤 پنل من','callback_data'=>'my_destinations']]]]]));
     }

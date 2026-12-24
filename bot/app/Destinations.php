@@ -24,6 +24,11 @@ final class Destinations
         if (!is_dir($dir) && !@mkdir($dir,0700) && !is_dir($dir)) throw new RuntimeException();
         $this->db = new PDO('sqlite:'.$dir.'/profiles.sqlite');
         $this->db->exec("PRAGMA busy_timeout=3000;
+            CREATE TABLE IF NOT EXISTS verified(id INTEGER PRIMARY KEY,checked INTEGER,sent INTEGER DEFAULT 0,failures INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS receipts(code TEXT PRIMARY KEY,uid INTEGER,path TEXT,name TEXT,expires INTEGER);
+            CREATE TABLE IF NOT EXISTS attempts(uid INTEGER,kind TEXT,ts INTEGER);
+            CREATE TABLE IF NOT EXISTS drafts(uid INTEGER,kind TEXT,data TEXT,expires INTEGER,PRIMARY KEY(uid,kind));
+            CREATE TABLE IF NOT EXISTS dispatch(code TEXT PRIMARY KEY,uid INTEGER,receipt TEXT,target INTEGER,checked INTEGER,expires INTEGER,status TEXT);
             CREATE TABLE IF NOT EXISTS grants(uid INTEGER PRIMARY KEY,ftp INTEGER,email INTEGER);
             CREATE TABLE IF NOT EXISTS tickets(hash TEXT PRIMARY KEY,uid INTEGER,expires INTEGER);
             CREATE TABLE IF NOT EXISTS targets(id INTEGER PRIMARY KEY,uid INTEGER,kind TEXT,label TEXT,address TEXT,port INTEGER,login TEXT,folder TEXT,secret TEXT,preferred INTEGER, UNIQUE(uid,kind,label));");
@@ -31,7 +36,7 @@ final class Destinations
         foreach (['ftp','email'] as $k) $this->allowed[$k] = $this->manager || !empty($row[$k]);
     }
 
-    private function encrypt(string $password): string
+    public function encrypt(string $password,bool $open=false): string
     {
         if (!function_exists('sodium_crypto_secretbox')) throw new RuntimeException();
         $file = dirname(__DIR__).'/tmp/destinations/key.php';
@@ -45,12 +50,18 @@ final class Destinations
                 $key = '<?php exit; //'.bin2hex(random_bytes(32));
                 if (fwrite($h,$key)!==strlen($key)) throw new RuntimeException();
             }
+            if ($open) {
+                $raw=base64_decode($password,true);
+                $plain=sodium_crypto_secretbox_open(substr($raw,24),substr($raw,0,24),hex2bin(substr($key,-64)));
+                if ($plain===false) throw new RuntimeException();
+                return $plain;
+            }
             $nonce = random_bytes(24);
             return base64_encode($nonce.sodium_crypto_secretbox($password,$nonce,hex2bin(substr($key,-64))));
         } finally { fclose($h); }
     }
 
-    public function change(array $p): void
+    public function change(array $p,bool $verified=false): void
     {
         $k = $p['kind'] ?? '';
         if (empty($this->allowed[$k])) throw new DomainException();
@@ -86,9 +97,54 @@ final class Destinations
                     : "INSERT INTO targets(label,address,port,login,folder,secret,uid,kind,preferred) VALUES(?,?,?,?,?,?,$uid,'$k',0)";
                 $this->db->prepare($sql)->execute($values);
             } else throw new DomainException();
+            if ($p['action']!=='prefer') {
+                $target=$id ?: (int)$this->db->lastInsertId();
+                $this->db->exec("DELETE FROM verified WHERE id=$target");
+                $this->db->exec("DELETE FROM dispatch WHERE target=$target");
+                if ($verified && $p['action']==='save') {
+                    $check=$this->db->prepare("SELECT 1 FROM targets WHERE $where AND id<>? AND lower(address)=lower(?) AND port=? AND login=? AND folder=?");
+                    $check->execute([$target,$addr,$port,$login,$folder]);
+                    if ($check->fetchColumn()) throw new DomainException('این مقصد قبلاً ثبت شده است.');
+                    $this->db->exec("INSERT INTO verified(id,checked) VALUES($target,".time().")");
+                }
+            }
             $this->db->exec("UPDATE targets SET preferred=1 WHERE $where AND id=(SELECT min(id) FROM targets WHERE $where) AND NOT EXISTS(SELECT 1 FROM targets WHERE $where AND preferred=1)");
             $this->db->commit();
         } catch (Throwable $e) { $this->db->rollBack(); throw $e; }
     }
 
+    public function active(string $kind):array {
+        if (empty($this->allowed[$kind])) return [];
+        $q=$this->db->prepare("SELECT t.*,v.checked,v.failures FROM targets t JOIN verified v ON t.id=v.id WHERE uid=? AND kind=? ORDER BY preferred DESC,t.id");
+        $q->execute([$this->uid,$kind]);
+        return $q->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
+    }
+
+    public function offer(string $path,string $name):array {
+        $buttons=[];
+        $code=bin2hex(random_bytes(10));
+        foreach(['ftp'=>'🗄 ارسال به FTP','email'=>'📧 ارسال به ایمیل'] as $k=>$label) {
+            if ($this->active($k)) $buttons[]=['text'=>$label,'callback_data'=>"dest:$k:pick:$code"];
+        }
+        if ($buttons) {
+            $now=time();
+            foreach(['receipts','dispatch','drafts'] as $table) $this->db->exec("DELETE FROM $table WHERE expires<$now");
+            $this->db->prepare('INSERT INTO receipts VALUES(?,?,?,?,?)')->execute([$code,$this->uid,$path,$name,$now+86400]);
+        }
+        return $buttons;
+    }
+
+    public function limit(string $kind,int $delay,int $max):void {
+        $now=time();
+        $this->db->beginTransaction();
+        try {
+            $this->db->exec('DELETE FROM attempts WHERE ts<'.($now-86400));
+            $q=$this->db->prepare('SELECT count(*),max(ts) FROM attempts WHERE uid=? AND kind=?');
+            $q->execute([$this->uid,$kind]);
+            [$count,$last]=$q->fetch(PDO::FETCH_NUM);
+            if ($count>=$max || $now-$last<$delay) throw new DomainException('محدودیت درخواست. کمی بعد دوباره تلاش کن.');
+            $this->db->prepare('INSERT INTO attempts VALUES(?,?,?)')->execute([$this->uid,$kind,$now]);
+            $this->db->commit();
+        } catch(Throwable $e){$this->db->rollBack();throw $e;}
+    }
 }
