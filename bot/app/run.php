@@ -18,6 +18,11 @@ function processBatch(int $maxSeconds = 45, int $maxJobs = 40, string $source = 
         if (!processNext($source)) break;
         $processed++;
     }
+    try {
+        require_once __DIR__.'/ChatPanel.php';
+        $config=require dirname(__DIR__).'/Settings/config.php';
+        ChatPanel::pump($config['telegram']['API_KEY']);
+    } catch(Throwable $e){error_log('outbox '.get_class($e));}
     return $processed;
 }
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {

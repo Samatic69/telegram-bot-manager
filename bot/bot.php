@@ -55,7 +55,11 @@ try {
         require_once __DIR__.'/app/ChatPanel.php';
         if ((new ChatPanel($telegramToken,$uid))->handle($input)) {
             recordInbound('panel_handled');
-            exit('{"ok":true}');
+            echo '{"ok":true}';
+            if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
+            elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
+            try {ChatPanel::pump($telegramToken);} catch(Throwable $e){recordInbound('outbox_error',$e);}
+            exit;
         }
     }
     $stage='services';

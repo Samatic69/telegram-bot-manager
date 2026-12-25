@@ -25,7 +25,7 @@ final class Outbound {
         self::email($to,'Your Telegram file',$body."--$b--\r\n",['MIME-Version'=>'1.0','Content-Type'=>'multipart/mixed; boundary="'.$b.'"']);
     }
 
-    public static function upload(array $p,?string $path=null,string $name='',?callable $progress=null):void {
+    public static function upload(array $p,?string $path=null,string $name='',?callable $progress=null,string $part="",bool $resume=false):void {
         $host=$p['address'];
         $port=(int)$p['port'];
         $ip=gethostbyname($host);
@@ -40,17 +40,32 @@ final class Outbound {
         $fp=fopen($path??'php://temp',$probe?'w+b':'rb');
         if ($probe) {fwrite($fp,random_bytes(32));rewind($fp);}
         $size=fstat($fp)['size'];
-        $temp='upload-'.bin2hex(random_bytes(12)).'.part';
+        $temp='upload-'.($part?:bin2hex(random_bytes(12))).'.part';
         $folder=implode('/',array_map('rawurlencode',array_filter(explode('/',$p['folder']),'strlen')));
         $url="ftp://$host:$port/".($folder!==''?$folder.'/':'').$temp;
         $ch=curl_init($url);
         $phase=0;
-        if (!curl_setopt_array($ch,[
+        $base=[
             CURLOPT_PROXY=>'',CURLOPT_RESOLVE=>["$host:$port:$ip"],CURLOPT_FTP_SKIP_PASV_IP=>true,
             CURLOPT_USE_SSL=>CURLUSESSL_ALL,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
             CURLOPT_USERNAME=>$p['login'],CURLOPT_PASSWORD=>$p['password'],
-            CURLOPT_UPLOAD=>true,CURLOPT_INFILE=>$fp,CURLOPT_INFILESIZE=>$size,
-            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>6,CURLOPT_TIMEOUT=>$probe?12:90,
+
+            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>6,CURLOPT_TIMEOUT=>$probe?12:22,
+        ];
+        $offset=0;
+        if ($resume) {
+            $head=curl_init($url);
+            curl_setopt_array($head,$base+[CURLOPT_NOBODY=>true]);
+            if (curl_exec($head)===false) {
+                if (curl_getinfo($head,CURLINFO_RESPONSE_CODE)!==550) throw new DomainException('اندازه فایل ناقص مشخص نشد. پشتیبانی SIZE را بررسی کن.');
+            } else {
+                $offset=(int)curl_getinfo($head,CURLINFO_CONTENT_LENGTH_DOWNLOAD);
+                if ($offset<0 || $offset>$size || fseek($fp,$offset)!==0) throw new DomainException('اندازه فایل مقصد معتبر نیست.');
+            }
+        }
+        $mode=$offset===$size && $offset>0 ? [CURLOPT_NOBODY=>true] :
+            [CURLOPT_UPLOAD=>true,CURLOPT_APPEND=>$offset>0,CURLOPT_INFILE=>$fp,CURLOPT_INFILESIZE=>$size-$offset];
+        if (!curl_setopt_array($ch,$base+$mode+[
             CURLOPT_HEADERFUNCTION=>static function($ch,$line)use(&$phase){
                 if (preg_match('/^(226|250|350) /',$line,$m)) {
                     if ($m[1]==='226') $phase=1;
@@ -61,12 +76,12 @@ final class Outbound {
             },
             CURLOPT_POSTQUOTE=>$probe?["RNFR $temp","RNTO $temp.ok","DELE $temp.ok"]:["RNFR $temp","RNTO $name"],
         ])) throw new DomainException('تنظیم اتصال FTPS روی هاست انجام نشد.');
-        if ($progress) curl_setopt_array($ch,[CURLOPT_NOPROGRESS=>false,CURLOPT_PROGRESSFUNCTION=>static function($ch,$dt,$dn,$total,$now)use($progress,$size){
-            $progress((int)$now,$size);return 0;
+        if ($progress) curl_setopt_array($ch,[CURLOPT_NOPROGRESS=>false,CURLOPT_PROGRESSFUNCTION=>static function($ch,$dt,$dn,$total,$now)use($progress,$size,$offset){
+            return $progress($offset+(int)$now,$size)===false?1:0;
         }]);
         $ok=curl_exec($ch);
         fclose($fp);
-        if ($ok===false || (int)curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)!==$size) throw new DomainException('FTPS · cURL '.curl_errno($ch).' · FTP '.curl_getinfo($ch,CURLINFO_RESPONSE_CODE)."\n".match(curl_errno($ch)){
+        if ($ok===false || (int)curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)!==$size-$offset) throw new DomainException('FTPS · cURL '.curl_errno($ch).' · FTP '.curl_getinfo($ch,CURLINFO_RESPONSE_CODE)."\n".match(curl_errno($ch)){
             7=>'اتصال به پورت برقرار نشد. پورت و دسترسی خروجی هاست را بررسی کن.',
             21=>$phase>=3?'حذف فایل آزمایشی انجام نشد. مجوز حذف را بررسی کن.':'تغییر نام فایل انجام نشد. مجوز تغییر نام را بررسی کن.',
             9,78=>'پوشه پیدا نشد یا قابل دسترسی نیست.',

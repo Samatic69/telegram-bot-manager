@@ -3,7 +3,9 @@ declare(strict_types=1);
 require_once __DIR__.'/Destinations.php';
 
 require_once __DIR__.'/Outbound.php';
+require_once __DIR__.'/DeliveryPanel.php';
 final class ChatPanel {
+    use DeliveryPanel;
     private function problem(Destinations $d,Throwable $e,string $stage):string {
         $ref=strtoupper(bin2hex(random_bytes(4)));
         $safe=$e instanceof DomainException && $e->getMessage()!==''?$e->getMessage():'عملیات کامل نشد. گزارش خطا در پنل مدیر قابل بررسی است.';
@@ -53,42 +55,14 @@ final class ChatPanel {
         if (!$t || $t['checked']!=$task['checked']) {
             $this->say('مقصد تغییر کرده است. دوباره انتخاب کن.');return true;
         }
-        $label=$t['label'];
-        $mail=$k==='email';
-        $title=$mail?'آماده‌سازی پیوست':'ارسال به FTP';
-        $start=microtime(true); $last=$start;
-        $progress=function(int $done,int $total)use(&$last,$start,$title,$label,$k,$uid){
-            $time=microtime(true);
-            if ($time-$last<3 || !$total || !$done) return;
-            $last=$time;
-            if (!(new Destinations($uid))->allowed[$k]) throw new DomainException('دسترسی لغو شد.');
-            $rate=$done/($time-$start);
-            $pct=min(99,(int)(100*$done/$total));
-            $bar=str_repeat('▰',intdiv($pct,10)).str_repeat('▱',10-intdiv($pct,10));
-            try {$this->say("$title · $label\n$bar $pct%\n".round($rate/1024)." KB/s · حدود ".ceil(($total-$done)/$rate)." ثانیه مانده");}catch(Throwable){}
-        };
-        try {
-            $d->limit('send',3,50);
-            $this->say("$title · $label\n▱▱▱▱▱▱▱▱▱▱ ۰٪");
-            if ($mail) {
-                Outbound::attach($t['address'],$file['path'],$name,$progress);
-                $result='پیوست به سرویس ایمیل هاست تحویل داده شد.';
-            } else {
-                $t['password']=$d->encrypt($t['secret'],true);
-                $remote=bin2hex(random_bytes(4)).'-'.$name;
-                Outbound::upload($t,$file['path'],$remote,$progress);
-                $result="فایل روی سرور ذخیره شد.\n$remote";
-            }
-        } catch(Throwable $e){
-            $db->exec("UPDATE verified SET failures=failures+1 WHERE id=$n");
-            $this->say($this->problem($d,$e,$k.' send'),["$k:pick:$code"=>'🔄 انتخاب و تلاش دوباره',$k=>'مدیریت مقصدها']);
-            return true;
+        try {$d->limit('send',3,50);}catch(DomainException $e){$this->say($e->getMessage(),['history:0'=>'انتقال‌ها']);return true;}
+        $q=$db->prepare("INSERT OR IGNORE INTO outbox(code,uid,receipt,target,checked,kind,name,label,bytes,mid,created,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,'queued')");
+        $q->execute([$id,$uid,$code,$n,$t['checked'],$k,$name,$t['label'],filesize($file['path']),$this->mid,time()]);
+        if (!$q->rowCount()) {
+            $this->say('این انتقال در صف است.',['history:0'=>'انتقال‌های من']);return true;
         }
-        $db->exec("UPDATE verified SET failures=0,sent=".time()." WHERE id=$n");
-        $this->say("✅ $label\n▰▰▰▰▰▰▰▰▰▰ ۱۰۰٪\n$result\n".round(microtime(true)-$start,1).' ثانیه');
-        return true;
+        return $this->library($d,"job:$id");
     }
-
     public function __construct(private string $token, private int $uid) {}
     private int $mid=0;
     private function call(string $method,array $args):array {
@@ -101,6 +75,7 @@ final class ChatPanel {
         $pair=[];
         foreach($buttons as $data=>$label) {
             $button=['text'=>$label,'callback_data'=>'dest:'.$data];
+            if (str_starts_with($data,'url:')) $button=['text'=>$label,'url'=>substr($data,4)];
             $wide=mb_strlen($label)>17 || preg_match('/:(test|confirm|send|resume):?/',$data);
             if ($wide || str_contains($data,':back:')) {
                 if ($pair) $rows[]=$pair;
@@ -187,12 +162,13 @@ final class ChatPanel {
         if (!$cb && $row && ($state['field']??'')==='folder' && $cmd==='/start') $action='';
         try { $d=new Destinations($uid); }
         catch(DomainException $e){$db->exec("DELETE FROM dialogs WHERE uid=$uid");$this->say('حساب فعال پیدا نشد. با مدیر تماس بگیر.');return true;}
+        if ($cb && preg_match('/^(files|file|history|job|remove|erase|pause|stop|go):/',$action)) {
+            $this->mid=$mid;
+            return $this->library($d,$action);
+        }
         if ($cb && preg_match('/^(ftp|email):(pick|send):([a-f0-9]+)$/D',$action,$parts)) {
             $this->mid=$mid;
             if (empty($d->allowed[$parts[1]])) {$this->mid=0;$this->say('مجوز این سرویس غیرفعال است.');return true;}
-            if ($parts[2]==='send' && function_exists('fastcgi_finish_request')) {
-                echo '{"ok":true}';fastcgi_finish_request();
-            }
             return $this->transfer($d,$parts[1],$parts[2],$parts[3]);
         }
         $db->exec('DELETE FROM drafts WHERE expires<'.time());
@@ -205,7 +181,7 @@ final class ChatPanel {
         if ($cb && preg_match('/^(ftp|email):(add|resume|fresh):[a-f0-9]{20}$/D',$action) && str_contains($action,':add:')) $this->mid=0;
         if ($action && !preg_match('/:(default|back|confirm|fix|test|field|suggest):/',$action)) $db->exec("DELETE FROM dialogs WHERE uid=$uid");
         if ($action==='home') {
-            $buttons=[];
+            $buttons=['files:0'=>'📁 فایل‌های من','history:0'=>'📊 انتقال‌های من'];
             if ($d->allowed['ftp']) $buttons['ftp']='🚀 سرورهای FTP';
             if ($d->allowed['email']) $buttons['email']='📧 ایمیل‌های من';
             $this->say($buttons?'👤 پنل من • یک سرویس را انتخاب کن.':'برای فعال‌سازی خدمات با مدیر تماس بگیر.',$buttons);

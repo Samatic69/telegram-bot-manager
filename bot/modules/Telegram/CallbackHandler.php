@@ -346,8 +346,8 @@ final class CallbackHandler
         try {
             require_once dirname(__DIR__,2).'/app/Destinations.php';
             $profile=new Destinations($chatId);
-            if (in_array(true,$profile->allowed,true)) {
-                $actions=$profile->offer($this->tmp->path('downloads',$storedName),(string)($job['name']??$storedName));
+            {
+                $actions=$profile->offer($this->tmp->path('downloads',$storedName),(string)($job['name']??$storedName),$url);
                 if ($actions) array_unshift($keyboard['inline_keyboard'],$actions);
                 array_unshift($keyboard['inline_keyboard'],[['text'=>'👤 پنل من · افزودن مقصد','callback_data'=>'my_destinations']]);
             }

@@ -26,6 +26,9 @@ final class Destinations
         $this->db->exec("PRAGMA busy_timeout=3000;
             CREATE TABLE IF NOT EXISTS diagnostics(uid INTEGER,ts INTEGER,ref TEXT,detail TEXT);
             CREATE TABLE IF NOT EXISTS verified(id INTEGER PRIMARY KEY,checked INTEGER,sent INTEGER DEFAULT 0,failures INTEGER DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS outbox(code TEXT PRIMARY KEY,uid INTEGER,receipt TEXT,target INTEGER,checked INTEGER,kind TEXT,name TEXT,label TEXT,bytes INTEGER,mid INTEGER,created INTEGER,state TEXT,tries INTEGER DEFAULT 0,started INTEGER DEFAULT 0,wake INTEGER DEFAULT 0,note TEXT DEFAULT '');
+            CREATE UNIQUE INDEX IF NOT EXISTS one_send ON outbox(uid,receipt,target) WHERE state IN ('queued','running','paused');
+            CREATE TABLE IF NOT EXISTS links(code TEXT PRIMARY KEY,url TEXT);
             CREATE TABLE IF NOT EXISTS receipts(code TEXT PRIMARY KEY,uid INTEGER,path TEXT,name TEXT,expires INTEGER);
             CREATE TABLE IF NOT EXISTS attempts(uid INTEGER,kind TEXT,ts INTEGER);
             CREATE TABLE IF NOT EXISTS drafts(uid INTEGER,kind TEXT,data TEXT,expires INTEGER,PRIMARY KEY(uid,kind));
@@ -121,7 +124,7 @@ final class Destinations
         return $q->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     }
 
-    public function offer(string $path,string $name):array {
+    public function offer(string $path,string $name,string $url=""):array {
         $buttons=[];
         $code=bin2hex(random_bytes(10));
         foreach(['ftp'=>'🗄 ارسال به FTP','email'=>'📧 ارسال به ایمیل'] as $k=>$label) {
@@ -129,9 +132,11 @@ final class Destinations
             if (!$this->active($k)) $buttons[]=['text'=>$k==='ftp'?'＋ اتصال FTP':'＋ اتصال ایمیل','callback_data'=>"dest:$k:add:$code"];
             else $buttons[]=['text'=>$label,'callback_data'=>"dest:$k:pick:$code"];
         }
-        if ($buttons) {
+        {
             $now=time();
             foreach(['receipts','dispatch','drafts'] as $table) $this->db->exec("DELETE FROM $table WHERE expires<$now");
+            $this->db->exec("DELETE FROM links WHERE code NOT IN (SELECT code FROM receipts)");
+            $this->db->prepare('INSERT INTO links VALUES(?,?)')->execute([$code,$url]);
             $this->db->prepare('INSERT INTO receipts VALUES(?,?,?,?,?)')->execute([$code,$this->uid,$path,$name,$now+86400]);
         }
         return $buttons;

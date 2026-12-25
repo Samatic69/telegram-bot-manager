@@ -4,6 +4,16 @@ const assert = require('node:assert/strict');
 (async () => {
     const browser = await chromium.launch({channel: 'chrome', args:['--no-sandbox']});
     try {
+        for (const width of [320,390,768,1024,1440]) {
+            const p=await browser.newPage({viewport:{width,height:844}});
+            await p.goto('http://127.0.0.1:8123/tests/member/');
+            await p.locator('.member button').first().click({timeout:5000});
+            await p.locator('dialog[open]').waitFor({timeout:3000});
+            assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 && document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth+1),'width '+width);
+            await p.getByText('ارتقا به ویژه').click();
+            assert.ok(await p.locator('input[name=ftp]').isChecked());
+            await p.close();
+        }
         for (const width of [320, 390, 430]) {
             const page = await browser.newPage({viewport:{width,height:844},isMobile:true});
             await page.goto('http://127.0.0.1:8123/tests/settings-layout.php');
