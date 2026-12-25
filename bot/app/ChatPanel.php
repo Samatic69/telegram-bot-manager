@@ -4,6 +4,16 @@ require_once __DIR__.'/Destinations.php';
 
 require_once __DIR__.'/Outbound.php';
 final class ChatPanel {
+    private function problem(Destinations $d,Throwable $e,string $stage):string {
+        $ref=strtoupper(bin2hex(random_bytes(4)));
+        $safe=$e instanceof DomainException && $e->getMessage()!==''?$e->getMessage():'عملیات کامل نشد. گزارش خطا در پنل مدیر قابل بررسی است.';
+        try {
+            $d->db->exec('DELETE FROM diagnostics WHERE ts<'.(time()-604800));
+            $d->db->prepare('INSERT INTO diagnostics VALUES(?,?,?,?)')->execute([$d->uid,time(),$ref,$stage.' · '.get_class($e).' · '.basename($e->getFile()).' #'.$e->getLine().' · '.$safe]);
+        } catch(Throwable) {}
+        return "⚠️ $safe\nپیگیری · $ref";
+    }
+
     private function transfer(Destinations $d,string $k,string $op,string $id):bool {
         $db=$d->db; $uid=$this->uid; $now=time();
         $targets=$d->active($k);
@@ -11,7 +21,7 @@ final class ChatPanel {
         if ($op==='send') {
             $q=$db->prepare("UPDATE dispatch SET status='running' WHERE code=? AND uid=? AND expires>=? AND status='new'");
             $q->execute([$id,$uid,$now]);
-            if (!$q->rowCount()) return true;
+            if (!$q->rowCount()) {$this->mid=0;$this->say('این درخواست قبلاً استفاده شده یا منقضی شده. وضعیت ارسال را بررسی کن.');return true;}
             $q=$db->prepare('SELECT * FROM dispatch WHERE code=?');
             $q->execute([$id]); $task=$q->fetch();
             $code=$task['receipt'];
@@ -71,7 +81,7 @@ final class ChatPanel {
             }
         } catch(Throwable $e){
             $db->exec("UPDATE verified SET failures=failures+1 WHERE id=$n");
-            $this->say('⚠️ '.($e instanceof DomainException?$e->getMessage():'ارسال تأیید نشد. ابتدا مقصد را بررسی کن.'),["$k:pick:$code"=>'🔄 انتخاب و تلاش دوباره',$k=>'مدیریت مقصدها']);
+            $this->say($this->problem($d,$e,$k.' send'),["$k:pick:$code"=>'🔄 انتخاب و تلاش دوباره',$k=>'مدیریت مقصدها']);
             return true;
         }
         $db->exec("UPDATE verified SET failures=0,sent=".time()." WHERE id=$n");
@@ -88,12 +98,23 @@ final class ChatPanel {
     }
     private function say(string $text,array $buttons=[]):void {
         $rows=[];
-        foreach($buttons as $data=>$label) $rows[]=[['text'=>$label,'callback_data'=>'dest:'.$data]];
+        $pair=[];
+        foreach($buttons as $data=>$label) {
+            $button=['text'=>$label,'callback_data'=>'dest:'.$data];
+            $wide=mb_strlen($label)>17 || preg_match('/:(test|confirm|send|resume):?/',$data);
+            if ($wide || str_contains($data,':back:')) {
+                if ($pair) $rows[]=$pair;
+                $pair=[];
+            }
+            $pair[]=$button;
+            if ($wide || count($pair)===2) {$rows[]=$pair;$pair=[];}
+        }
+        if ($pair) $rows[]=$pair;
         $a=['chat_id'=>$this->uid,'text'=>$text,'disable_web_page_preview'=>'true','reply_markup'=>json_encode(['inline_keyboard'=>$rows])];
         if ($this->mid) {
             $r=$this->call('editMessageText',$a+['message_id'=>$this->mid]);
             if (!empty($r['ok']) || str_contains($r['description']??'','not modified')) return;
-            if (($r['error_code']??0)!==400) throw new RuntimeException();
+            if (($r['error_code']??0)===403) throw new RuntimeException();
         }
         $r=$this->call('sendMessage',$a);
         $this->mid=(int)($r['result']['message_id']??0);
@@ -160,7 +181,7 @@ final class ChatPanel {
         }
         if ($row && ((int)$row['expires']<time() || empty($state['mid'])) && !$action) {
             $db->exec("DELETE FROM dialogs WHERE uid=$uid");
-            $this->say('زمان فرم تمام شد. دوباره شروع کن.',['home'=>'پنل من']);return true;
+            $this->say('زمان فرم تمام شد. از پنل، پیش‌نویس را ادامه بده.',['home'=>'پنل من']);return true;
         }
         if (!$cb && $row && ($state['field']??'')==='password' && $cmd!=='/cancel') $action='';
         if (!$cb && $row && ($state['field']??'')==='folder' && $cmd==='/start') $action='';
@@ -168,7 +189,7 @@ final class ChatPanel {
         catch(DomainException $e){$db->exec("DELETE FROM dialogs WHERE uid=$uid");$this->say('حساب فعال پیدا نشد. با مدیر تماس بگیر.');return true;}
         if ($cb && preg_match('/^(ftp|email):(pick|send):([a-f0-9]+)$/D',$action,$parts)) {
             $this->mid=$mid;
-            if (empty($d->allowed[$parts[1]])) return true;
+            if (empty($d->allowed[$parts[1]])) {$this->mid=0;$this->say('مجوز این سرویس غیرفعال است.');return true;}
             if ($parts[2]==='send' && function_exists('fastcgi_finish_request')) {
                 echo '{"ok":true}';fastcgi_finish_request();
             }
@@ -176,11 +197,12 @@ final class ChatPanel {
         }
         $db->exec('DELETE FROM drafts WHERE expires<'.time());
         if ($action && preg_match('/^(ftp|email):discard:([a-f0-9]+)$/D',$action,$match)) {
-            if (!$row || $mid!==$this->mid || $match[2]!==($state['nonce']??'')) return true;
+            if (!$row || $mid!==$this->mid || $match[2]!==($state['nonce']??'')) {$this->mid=0;$this->say('این دکمه قدیمی است.',['home'=>'پنل من']);return true;}
             $action=$match[1];
             $db->exec("DELETE FROM drafts WHERE uid=$uid AND kind='$action'");
         }
         if ($cmd==='/cancel' && $action==='home') $db->prepare('DELETE FROM drafts WHERE uid=? AND kind=?')->execute([$uid,$state['kind']??'']);
+        if ($cb && preg_match('/^(ftp|email):(add|resume|fresh):[a-f0-9]{20}$/D',$action) && str_contains($action,':add:')) $this->mid=0;
         if ($action && !preg_match('/:(default|back|confirm|fix|test|field|suggest):/',$action)) $db->exec("DELETE FROM dialogs WHERE uid=$uid");
         if ($action==='home') {
             $buttons=[];
@@ -192,7 +214,7 @@ final class ChatPanel {
         [$k,$op,$id]=array_pad(explode(':',$action?:$state['kind']),3,'');
         if (empty($d->allowed[$k])) { $db->exec("DELETE FROM dialogs WHERE uid=$uid"); $this->say('دسترسی این سرویس فعال نیست.');return true; }
         $email=$k==='email';
-        if ($action && !in_array($op,['add','edit','default','back','confirm','fix','field','suggest','resume','test'],true)) {
+        if ($action && !in_array($op,['add','fresh','edit','default','back','confirm','fix','field','suggest','resume','test'],true)) {
             if (in_array($op,['prefer','delete'],true)) $d->change(['kind'=>$k,'id'=>(int)$id,'action'=>$op]);
             if ($op==='pause') $db->exec("DELETE FROM verified WHERE id IN (SELECT id FROM targets WHERE uid=$uid AND kind='$k' AND id=".(int)$id.")");
             $buttons=[$k.':add'=>$email?'＋ افزودن ایمیل':'＋ افزودن FTP'];
@@ -228,34 +250,65 @@ final class ChatPanel {
         $clear=function()use($db,$uid,$draft){
             $db->exec("DELETE FROM drafts WHERE $draft; DELETE FROM dialogs WHERE uid=$uid");
         };
-        if ($op==='add') {
-            $state=['kind'=>$k,'id'=>0,'action'=>'save','field'=>'address'];
+        $receipt=preg_match('/^[a-f0-9]{20}$/D',$id)?$id:'';
+        if (in_array($op,['add','edit'],true) && $db->query("SELECT 1 FROM drafts WHERE $draft")->fetchColumn()) {
+            $options=["$k:resume:$receipt"=>'📝 ادامه پیش‌نویس'];
+            if ($op==='add') $options["$k:fresh:$receipt"]='جایگزینی پیش‌نویس';
+            $options[$k]='بازگشت';
+            $this->say('یک پیش‌نویس داری. برای ویرایش مقصد دیگر ابتدا آن را تکمیل یا لغو کن.',$options);
+            return true;
+        }
+        if ($op==='add' || $op==='fresh') {
+            $state=['receipt'=>$receipt,'kind'=>$k,'id'=>0,'action'=>'save','field'=>'address'];
         } elseif ($op==='resume') {
             $saved=$db->query("SELECT data FROM drafts WHERE $draft AND expires>=".time())->fetchColumn();
             if (!$saved) {$this->say('پیش‌نویس منقضی شد.',[$k=>'بازگشت']);return true;}
             $state=json_decode($saved,true);
+            if ($receipt) $state['receipt']=$receipt;
         } elseif ($op==='edit') {
             $item=$db->query("SELECT * FROM targets WHERE $draft AND id=".(int)$id)->fetch(PDO::FETCH_ASSOC);
-            if (!$item) return true;
+            if (!$item) {$this->say('مقصد دیگر موجود نیست.',[$k=>'بازگشت']);return true;}
             $state=['field'=>'review','action'=>'save','sealed'=>$item['secret']]+$item;
             unset($state['secret']);
+            if (isset($d->active($k)[(int)$id])) $state['renameOnly']=true;
         } elseif ($op && (!$row || $mid!==$this->mid || $k!==$state['kind'] || $id!==($state['nonce']??null) || $row['expires']<time())) {
+            $this->mid=0;
+            $this->say('این دکمه قدیمی است. از بخش مقصدها ادامه بده.',[$k=>'مقصدهای من']);
             return true;
         }
         $f=$state['field'];
         $pos=array_search($f,$keys,true);
         try {
             if ($op==='confirm' && $f==='review' && ($state['valid']??0)>time()) {
+                if (!empty($state['renameOnly'])) {
+                    $target=(int)$state['id'];
+                    if (!isset($d->active($k)[$target])) throw new DomainException('مقصد تغییر کرده است. دوباره آزمایش کن.');
+                    $db->prepare("UPDATE targets SET label=? WHERE $draft AND id=?")->execute([$state['label'],$target]);
+                    $clear();
+                    $this->say('✅ نام مقصد تغییر کرد.',[$k=>'مقصدهای من']);
+                    return true;
+                }
                 $payload=$state;
                 if (!$email) $payload['password']=$d->encrypt($state['sealed'],true);
                 $d->change($payload,true);
                 $clear();
-                $this->say('✅ '.$state['label'].' فعال شد. بعد از دانلود، مقصد را انتخاب کن.',[$k=>'مقصدهای من','home'=>'پنل من']);
+                $options=[$k=>'مقصدهای من','home'=>'پنل من'];
+                $msg='✅ '.$state['label'].' فعال شد.';
+                if (!empty($state['receipt'])) {
+                    $check=$db->prepare('SELECT name,path FROM receipts WHERE code=? AND uid=? AND expires>=?');
+                    $check->execute([$state['receipt'],$uid,time()]);
+                    $file=$check->fetch();
+                    if ($file && is_file($file['path'])) {
+                        $msg.="\n📄 ".$file['name'];
+                        $options=[$k.':pick:'.$state['receipt']=>'ارسال فایل قبلی']+$options;
+                    } else $msg.="\nفایل قبلی حذف یا منقضی شده.";
+                }
+                $this->say($msg,$options);
                 return true;
             } elseif ($op==='test' && in_array($f,['review','otp'],true)) {
                 $d->limit($k,$email?60:10,$email?10:30);
-                unset($state['valid'],$state['hash']);
-                $this->say($email?'📨 در حال ارسال کد…':'🔍 بررسی اتصال امن، ورود و نوشتن فایل آزمایشی…');
+                unset($state['valid'],$state['hash'],$state['renameOnly']);
+                $this->say($email?'📨 در حال ارسال کد…':"🔍 بررسی اتصال امن و ورود…\nسپس نوشتن، تغییر نام و حذف فایل آزمایشی");
                 if ($email) {
                     $otp=(string)random_int(100000,999999);
                     Outbound::email($state['address'],'Email verification',"Your confirmation code is $otp. Expires in 5 minutes. Do not share it.");
@@ -318,7 +371,8 @@ final class ChatPanel {
                     $q->execute([$v,$state['id']]);
                     if ($q->fetchColumn()) throw new DomainException('این نام استفاده شده. نام دیگری بفرست.');
                 }
-                if ($f!=='label') unset($state['valid'],$state['hash']);
+                if ($f!=='label') unset($state['valid'],$state['hash'],$state['renameOnly']);
+                elseif (!empty($state['renameOnly'])) $state['valid']=time()+600;
                 if ($f==='password') $state['sealed']=$d->encrypt($v);
                 else $state[$f]=$v;
                 $notice='✅ '.$labels[$f].' در پیش‌نویس ذخیره شد.';
@@ -328,7 +382,7 @@ final class ChatPanel {
                 } else unset($state['single']);
             }
         } catch(Throwable $e) {
-            $notice='⚠️ '.($e instanceof DomainException && $e->getMessage()!==''?$e->getMessage():'عملیات انجام نشد. اطلاعات و امکانات هاست را بررسی کن.');
+            $notice=$this->problem($d,$e,$k.' '.($op?:$f));
         }
         $f=$state['field'];
         $nonce=$state['nonce']=bin2hex(random_bytes(6));
@@ -359,7 +413,12 @@ final class ChatPanel {
             }
             if ($step>1 || !empty($state['single'])) $buttons["$k:back:$nonce"]='🔙 بازگشت';
         }
-        $buttons[$k]='ذخیره برای بعد';
+        if (isset($buttons["$k:back:$nonce"])) {
+            unset($buttons["$k:back:$nonce"]);
+            if (count($buttons)%2===1 && $f!=='otp') $buttons[$k]='ذخیره برای بعد';
+            $buttons["$k:back:$nonce"]='🔙 بازگشت';
+        } else $buttons[$k]='ذخیره برای بعد';
+
         $buttons["$k:discard:$nonce"]='❌ انصراف';
         $this->say(($notice?$notice."\n\n":'').$out,$buttons);
         $state['mid']=$this->mid;

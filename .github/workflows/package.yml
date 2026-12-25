@@ -59,7 +59,7 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/layout/node_modules" node tests/settings-layout.cjs
   package:
     env:
-      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'preview/destinations-1.1.0' && github.event.head_commit.message == 'Release v1.1.0-rc.8 destinations' && '1.1.0-rc.8') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.9 stable' && '1.0.9') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.5 link deduplication and filenames' && '1.0.9-rc.5') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.4 download recovery' && '1.0.9-rc.4') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.3 download diagnostics and confirmation' && '1.0.9-rc.3') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.2 queue status recovery controls' && '1.0.9-rc.2') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.1 link lifecycle and progress' && '1.0.9-rc.1') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.8-rc.1 download observability' && '1.0.8-rc.1') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.7 stable baseline' && '1.0.7') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && '1.0.6') || (github.ref_name == 'preview/duplicate-message-1.0.7-rc5' && github.event.head_commit.message == 'Release v1.0.7-rc.5' && '1.0.7-rc.5') || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
+      RELEASE_VERSION_INPUT: ${{ inputs.release_version || (github.ref_name == 'preview/destinations-1.1.0' && github.event.head_commit.message == 'Release v1.1.0-rc.9 destinations' && '1.1.0-rc.9') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.9 stable' && '1.0.9') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.5 link deduplication and filenames' && '1.0.9-rc.5') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.4 download recovery' && '1.0.9-rc.4') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.3 download diagnostics and confirmation' && '1.0.9-rc.3') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.2 queue status recovery controls' && '1.0.9-rc.2') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.9-rc.1 link lifecycle and progress' && '1.0.9-rc.1') || (github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Release v1.0.8-rc.1 download observability' && '1.0.8-rc.1') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.7 stable baseline' && '1.0.7') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && '1.0.6') || (github.ref_name == 'preview/duplicate-message-1.0.7-rc5' && github.event.head_commit.message == 'Release v1.0.7-rc.5' && '1.0.7-rc.5') || (github.ref_name == 'audit/hardening-v1.0.4' && github.event.head_commit.message == 'Release v1.0.6-rc.2' && '1.0.6-rc.2') || '' }}
       PREVIEW_BUILD_VERSION: ${{ github.ref_name == 'preview/download-observability' && github.event.head_commit.message == 'Prepare v1.0.9-rc.3 download diagnostics and confirmation' && '1.0.9-rc.3' || '' }}
       RELEASE_CHANNEL_INPUT: ${{ inputs.release_channel || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.9 stable' && 'stable') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.7 stable baseline' && 'stable') || (github.ref_name == 'nutgram-hosting-release' && github.event.head_commit.message == 'Release v1.0.6 stable baseline' && 'stable') || 'preview' }}
     needs: compatibility
@@ -109,9 +109,9 @@ jobs:
           zip -qr "$archive" bot -x '*/.git/*' bot/Settings/UpdatePanel.php bot/Settings/Dashboard.php bot/RELEASE bot/VERSION
           zip -q "$archive" bot/VERSION bot/RELEASE
           php scripts/build-release-manifest.php
-      - name: Verify upgrade from rc.7, recovery and inbound files
-        if: env.RELEASE_VERSION_INPUT == '1.1.0-rc.8'
-        run: bash tests/rc8-upgrade.sh
+      - name: Verify upgrade from rc.8, recovery and inbound files
+        if: env.RELEASE_VERSION_INPUT == '1.1.0-rc.9'
+        run: bash tests/rc9-upgrade.sh
       - uses: actions/upload-artifact@v4
         with:
           name: hosting-release
@@ -141,7 +141,7 @@ jobs:
           prerelease: ${{ env.RELEASE_CHANNEL_INPUT == 'preview' }}
           make_latest: ${{ env.RELEASE_CHANNEL_INPUT == 'stable' }}
           body: |
-            ${{ env.RELEASE_CHANNEL_INPUT == 'stable' && 'نسخهٔ پایدار: پردازش خودکار و ترتیبی صف، تشخیص فایل‌های تکراری و بهبود لاگ‌گیری.' || 'ثبت مرحله‌ای، آزمایش و فعال‌سازی مقصدها در تلگرام. ارسال به FTPS صریح و ارسال پیوست تا ۵ مگابایت با mail هاست. مقصدهای قدیمی نیازمند تأیید هستند.' }}
+            ${{ env.RELEASE_CHANNEL_INPUT == 'stable' && 'نسخهٔ پایدار: پردازش خودکار و ترتیبی صف، تشخیص فایل‌های تکراری و بهبود لاگ‌گیری.' || 'منوهای دو ستونه، حفظ فایل هنگام ثبت مقصد، آزمایش تغییر نام و گزارش خطا در خدمات کاربر. ارسال به FTPS صریح و ارسال پیوست تا ۵ مگابایت با mail هاست. مقصدهای قدیمی نیازمند تأیید هستند.' }}
             زمان انتشار هر نسخه در نصب‌کننده و پنل به‌روزرسانی به وقت تهران نمایش داده می‌شود.
             برای نصب تازه روی هاست، installer-v1.3.1.zip را دریافت و استخراج کنید.
           files: |

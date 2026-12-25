@@ -29,6 +29,8 @@ final class Outbound {
         $host=$p['address'];
         $port=(int)$p['port'];
         $ip=gethostbyname($host);
+        if (!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)) throw new DomainException('DNS · نشانی سرور به IPv4 تبدیل نشد. دامنه FTP را بررسی کن.');
+        if ($ip===($_SERVER['SERVER_ADDR']??'')) throw new DomainException('نشانی مقصد با سرور ربات یکی است. این اتصال مجاز نیست.');
         if (!defined('FILTER_FLAG_GLOBAL_RANGE') || !filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4|FILTER_FLAG_GLOBAL_RANGE)
             || $ip===($_SERVER['SERVER_ADDR']??'') || !preg_match('/^[a-z0-9.-]+$/iD',$host)
             || (preg_match('/^[0-9.]+$/D',$host) && $ip!==$host)
@@ -42,24 +44,37 @@ final class Outbound {
         $folder=implode('/',array_map('rawurlencode',array_filter(explode('/',$p['folder']),'strlen')));
         $url="ftp://$host:$port/".($folder!==''?$folder.'/':'').$temp;
         $ch=curl_init($url);
-        curl_setopt_array($ch,[
+        $phase=0;
+        if (!curl_setopt_array($ch,[
             CURLOPT_PROXY=>'',CURLOPT_RESOLVE=>["$host:$port:$ip"],CURLOPT_FTP_SKIP_PASV_IP=>true,
             CURLOPT_USE_SSL=>CURLUSESSL_ALL,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
             CURLOPT_USERNAME=>$p['login'],CURLOPT_PASSWORD=>$p['password'],
             CURLOPT_UPLOAD=>true,CURLOPT_INFILE=>$fp,CURLOPT_INFILESIZE=>$size,
             CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>6,CURLOPT_TIMEOUT=>$probe?12:90,
-            CURLOPT_POSTQUOTE=>$probe?["DELE $temp"]:["RNFR $temp","RNTO $name"],
-        ]);
+            CURLOPT_HEADERFUNCTION=>static function($ch,$line)use(&$phase){
+                if (preg_match('/^(226|250|350) /',$line,$m)) {
+                    if ($m[1]==='226') $phase=1;
+                    elseif ($phase && $m[1]==='350') $phase=2;
+                    elseif ($phase>=2 && $m[1]==='250') $phase++;
+                }
+                return strlen($line);
+            },
+            CURLOPT_POSTQUOTE=>$probe?["RNFR $temp","RNTO $temp.ok","DELE $temp.ok"]:["RNFR $temp","RNTO $name"],
+        ])) throw new DomainException('تنظیم اتصال FTPS روی هاست انجام نشد.');
         if ($progress) curl_setopt_array($ch,[CURLOPT_NOPROGRESS=>false,CURLOPT_PROGRESSFUNCTION=>static function($ch,$dt,$dn,$total,$now)use($progress,$size){
             $progress((int)$now,$size);return 0;
         }]);
         $ok=curl_exec($ch);
         fclose($fp);
-        if ($ok===false || (int)curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)!==$size) throw new DomainException(match(curl_errno($ch)){
+        if ($ok===false || (int)curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)!==$size) throw new DomainException('FTPS · cURL '.curl_errno($ch).' · FTP '.curl_getinfo($ch,CURLINFO_RESPONSE_CODE)."\n".match(curl_errno($ch)){
+            7=>'اتصال به پورت برقرار نشد. پورت و دسترسی خروجی هاست را بررسی کن.',
+            21=>$phase>=3?'حذف فایل آزمایشی انجام نشد. مجوز حذف را بررسی کن.':'تغییر نام فایل انجام نشد. مجوز تغییر نام را بررسی کن.',
+            9,78=>'پوشه پیدا نشد یا قابل دسترسی نیست.',
+            25=>'سرور نوشتن فایل را نپذیرفت.',
+            10,13,14,15,30=>'ارتباط داده FTP برقرار نشد. تنظیمات Passive را بررسی کن.',
             67=>'نام کاربری یا رمز صحیح نیست.',
             28=>'سرور در زمان مجاز پاسخ نداد.',
             35,60,64=>'گواهی یا پشتیبانی FTPS صریح روی سرور را بررسی کن.',
-            9,21,25,78=>'پوشه و مجوز نوشتن، تغییر نام و حذف فایل را بررسی کن.',
             default=>'اتصال امن برقرار نشد. آدرس، پورت و دسترسی FTP هاست را بررسی کن.'
         });
     }

@@ -24,6 +24,7 @@ final class Destinations
         if (!is_dir($dir) && !@mkdir($dir,0700) && !is_dir($dir)) throw new RuntimeException();
         $this->db = new PDO('sqlite:'.$dir.'/profiles.sqlite');
         $this->db->exec("PRAGMA busy_timeout=3000;
+            CREATE TABLE IF NOT EXISTS diagnostics(uid INTEGER,ts INTEGER,ref TEXT,detail TEXT);
             CREATE TABLE IF NOT EXISTS verified(id INTEGER PRIMARY KEY,checked INTEGER,sent INTEGER DEFAULT 0,failures INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS receipts(code TEXT PRIMARY KEY,uid INTEGER,path TEXT,name TEXT,expires INTEGER);
             CREATE TABLE IF NOT EXISTS attempts(uid INTEGER,kind TEXT,ts INTEGER);
@@ -124,7 +125,9 @@ final class Destinations
         $buttons=[];
         $code=bin2hex(random_bytes(10));
         foreach(['ftp'=>'🗄 ارسال به FTP','email'=>'📧 ارسال به ایمیل'] as $k=>$label) {
-            if ($this->active($k)) $buttons[]=['text'=>$label,'callback_data'=>"dest:$k:pick:$code"];
+            if (!$this->allowed[$k]) continue;
+            if (!$this->active($k)) $buttons[]=['text'=>$k==='ftp'?'＋ اتصال FTP':'＋ اتصال ایمیل','callback_data'=>"dest:$k:add:$code"];
+            else $buttons[]=['text'=>$label,'callback_data'=>"dest:$k:pick:$code"];
         }
         if ($buttons) {
             $now=time();

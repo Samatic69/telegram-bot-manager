@@ -45,6 +45,10 @@ section{box-shadow:var(--tm-shadow);border-color:var(--tm-line)}button,a{max-wid
 <h2><?= $admin?'خدمات کاربر':'پنل شخصی من' ?> · <?= $uid ?></h2>
 <small>نسخه آزمایشی · ثبت مقصد فعال است. ارسال فایل در این نسخه انجام نمی‌شود.</small>
 <p role=status><?=esc($_SESSION['notice']??'')?></p><?php unset($_SESSION['notice']); ?>
+<section><details><summary>گزارش خطاهای انتقال و آزمایش</summary>
+<?php foreach($d->db->query("SELECT * FROM diagnostics WHERE uid=$uid ORDER BY rowid DESC LIMIT 15") as $entry): ?>
+<p><?=esc(date('Y/m/d H:i:s',(int)$entry['ts']).' · '.$entry['ref'].' · '.$entry['detail'])?></p>
+<?php endforeach ?></details></section>
 <?php if ($admin): ?>
 <section><strong>دسترسی خدمات</strong>
 <?php if($d->manager): ?> · دسترسی کامل مدیر
