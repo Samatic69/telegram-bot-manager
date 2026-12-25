@@ -93,7 +93,7 @@ require 'app/ChatPanel.php';
 $d=new Destinations(777);
 function step($value,$click=false){
     global $d;
-    static $i=30;
+    static $i=100;
     $m=['chat'=>['id'=>777,'type'=>'private'],'message_id'=>$click?23:++$i];
     $row=$d->db->query("SELECT data FROM dialogs WHERE uid=777")->fetchColumn();
     $state=json_decode((string)$row,true);
@@ -108,7 +108,7 @@ if ($d->active('ftp')) throw new Exception('unverified');
 $actions=$d->offer(__FILE__,'before.txt');
 $button=$actions[1]['callback_data'];
 if (!str_starts_with($button,'dest:email:add:')) throw new Exception('missing add');
-(new ChatPanel('local',777))->handle(['callback_query'=>['id'=>'2','message'=>['chat'=>['id'=>777,'type'=>'private'],'message_id'=>55],'data'=>$button]]);
+(new ChatPanel('local',777))->handle(['callback_query'=>['id'=>'2','message'=>['chat'=>['id'=>777,'type'=>'private'],'message_id'=>20],'data'=>$button]]);
 step('test@example.com');step('mail');step('test',true);
 if (!preg_match('/code is (\d{6})/',file_get_contents('mail.log'),$m)) throw new Exception('code');
 step($m[1]);
