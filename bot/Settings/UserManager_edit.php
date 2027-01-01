@@ -66,11 +66,12 @@ function saveUserManager(string $file, array $data): void
     $php .= "return " . $export . ";\n";
 
     $tmp = $file . '.tmp_' . bin2hex(random_bytes(6));
-    file_put_contents($tmp, $php, LOCK_EX);
+    if (file_put_contents($tmp,$php,LOCK_EX)!==strlen($php)) { @unlink($tmp);throw new RuntimeException(); }
     @chmod($tmp, 0644);
 
     // atomic replace
-    rename($tmp, $file);
+    if (!rename($tmp,$file)) { @unlink($tmp);throw new RuntimeException(); }
+    if (function_exists('opcache_invalidate')) @opcache_invalidate($file,true);
 }
 
 /**
@@ -165,6 +166,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $action = postStr('action', 30);
 
+        $managed=in_array($action,['add','edit','delete'],true);
+        $saved=false;
+        try {
+        if ($managed) {
+            if (!$access) throw new RuntimeException();
+            $access->beginTransaction();
+            $access->exec('UPDATE grants SET uid=uid WHERE 0');
+            $db=normalizeDb(loadUserManager($umFile));
+            $before=$db;
+        }
         $id=(int)($_POST['id']??0);
         $idx=(int)($_POST['index']??-1);
         if (in_array($action,['edit','delete']) && (int)($db['users'][$idx]['id']??-1)!==$id) {
@@ -253,8 +264,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if ($access && in_array($msg,['کاربر اضافه شد.','ویرایش انجام شد.','حذف شد.'],true)) {
             $user=$action!=='delete' && postStr('role')==='user';
-            try {$access->prepare('INSERT OR REPLACE INTO grants VALUES(?,?,?)')->execute([$id,(int)($user && isset($_POST['ftp'])),(int)($user && isset($_POST['email']))]);}
-            catch(Throwable){$msg.=' ذخیره دسترسی ناموفق بود.';}
+            $saved=true;
+            $access->prepare('INSERT OR REPLACE INTO grants VALUES(?,?,?)')->execute([$id,(int)($user && isset($_POST['ftp'])),(int)($user && isset($_POST['email']))]);
+        }
+        if ($managed) $access->commit();
+        } catch(Throwable $e) {
+            if ($access && $access->inTransaction()) $access->rollBack();
+            if ($saved) saveUserManager($umFile,$before);
+            $db=loadUserManager($umFile);
+            $msg='ذخیره انجام نشد. فضای دیسک و دسترسی پایگاه داده را بررسی کنید.';
         }
     }
 }

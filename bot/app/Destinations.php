@@ -27,6 +27,8 @@ final class Destinations
             CREATE TABLE IF NOT EXISTS diagnostics(uid INTEGER,ts INTEGER,ref TEXT,detail TEXT);
             CREATE TABLE IF NOT EXISTS verified(id INTEGER PRIMARY KEY,checked INTEGER,sent INTEGER DEFAULT 0,failures INTEGER DEFAULT 0);
             CREATE TABLE IF NOT EXISTS outbox(code TEXT PRIMARY KEY,uid INTEGER,receipt TEXT,target INTEGER,checked INTEGER,kind TEXT,name TEXT,label TEXT,bytes INTEGER,mid INTEGER,created INTEGER,state TEXT,tries INTEGER DEFAULT 0,started INTEGER DEFAULT 0,wake INTEGER DEFAULT 0,note TEXT DEFAULT '');
+            CREATE INDEX IF NOT EXISTS send_ready ON outbox(state,wake);
+            CREATE INDEX IF NOT EXISTS transfer_receipt ON outbox(receipt,state);
             CREATE UNIQUE INDEX IF NOT EXISTS one_send ON outbox(uid,receipt,target) WHERE state IN ('queued','running','paused');
             CREATE TABLE IF NOT EXISTS links(code TEXT PRIMARY KEY,url TEXT);
             CREATE TABLE IF NOT EXISTS receipts(code TEXT PRIMARY KEY,uid INTEGER,path TEXT,name TEXT,expires INTEGER);
@@ -134,7 +136,8 @@ final class Destinations
         }
         {
             $now=time();
-            foreach(['receipts','dispatch','drafts'] as $table) $this->db->exec("DELETE FROM $table WHERE expires<$now");
+            $this->db->exec("DELETE FROM receipts WHERE expires<$now AND NOT EXISTS(SELECT 1 FROM outbox WHERE receipt=receipts.code AND state IN ('running','queued','paused'))");
+            foreach(['dispatch','drafts'] as $table) $this->db->exec("DELETE FROM $table WHERE expires<$now");
             $this->db->exec("DELETE FROM links WHERE code NOT IN (SELECT code FROM receipts)");
             $this->db->prepare('INSERT INTO links VALUES(?,?)')->execute([$code,$url]);
             $this->db->prepare('INSERT INTO receipts VALUES(?,?,?,?,?)')->execute([$code,$this->uid,$path,$name,$now+86400]);

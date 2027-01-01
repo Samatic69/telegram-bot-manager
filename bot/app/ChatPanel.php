@@ -4,6 +4,7 @@ require_once __DIR__.'/Destinations.php';
 
 require_once __DIR__.'/Outbound.php';
 require_once __DIR__.'/DeliveryPanel.php';
+require_once __DIR__.'/FileLifecycle.php';
 final class ChatPanel {
     use DeliveryPanel;
     private function problem(Destinations $d,Throwable $e,string $stage):string {
@@ -56,18 +57,17 @@ final class ChatPanel {
             $this->say('مقصد تغییر کرده است. دوباره انتخاب کن.');return true;
         }
         try {$d->limit('send',3,50);}catch(DomainException $e){$this->say($e->getMessage(),['history:0'=>'انتقال‌ها']);return true;}
-        $q=$db->prepare("INSERT OR IGNORE INTO outbox(code,uid,receipt,target,checked,kind,name,label,bytes,mid,created,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,'queued')");
-        $q->execute([$id,$uid,$code,$n,$t['checked'],$k,$name,$t['label'],filesize($file['path']),$this->mid,time()]);
-        if (!$q->rowCount()) {
+        if (!FileLifecycle::enqueue($db,[$id,$uid,$code,$n,$t['checked'],$k,$name,$t['label'],filesize($file['path']),$this->mid,time()],$file['path'])) {
             $this->say('این انتقال در صف است.',['history:0'=>'انتقال‌های من']);return true;
         }
         return $this->library($d,"job:$id");
     }
     public function __construct(private string $token, private int $uid) {}
+    private bool $background=false;
     private int $mid=0;
     private function call(string $method,array $args):array {
         $ch=curl_init('https://api.telegram.org/bot'.$this->token.'/'.$method);
-        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>8,CURLOPT_POSTFIELDS=>http_build_query($args)]);
+        curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>($this->background?2:8),CURLOPT_POSTFIELDS=>http_build_query($args)]);
         return json_decode((string)curl_exec($ch),true)?:[];
     }
     private function say(string $text,array $buttons=[]):void {
@@ -89,7 +89,7 @@ final class ChatPanel {
         if ($this->mid) {
             $r=$this->call('editMessageText',$a+['message_id'=>$this->mid]);
             if (!empty($r['ok']) || str_contains($r['description']??'','not modified')) return;
-            if (($r['error_code']??0)===403) throw new RuntimeException();
+            if ($this->background || ($r['error_code']??0)===403) throw new RuntimeException();
         }
         $r=$this->call('sendMessage',$a);
         $this->mid=(int)($r['result']['message_id']??0);

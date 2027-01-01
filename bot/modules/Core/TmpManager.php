@@ -1,6 +1,7 @@
 <?php
 // modules/Core/TmpManager.php
 declare(strict_types=1);
+require_once dirname(__DIR__,2).'/app/FileLifecycle.php';
 
 final class TmpManager
 {
@@ -99,7 +100,7 @@ final class TmpManager
 
             $age = time() - @filemtime($file);
             if ($age > $maxAgeSeconds) {
-                @unlink($file);
+                if (!FileLifecycle::remove($file)) continue;
                 $this->logger->info('autoCleanup deleted', [
                     'file' => $file,
                     'age'  => $age,

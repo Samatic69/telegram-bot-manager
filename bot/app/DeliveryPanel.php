@@ -29,10 +29,10 @@ trait DeliveryPanel {
                     $busy=$db->prepare("SELECT 1 FROM outbox WHERE uid=? AND receipt=? AND state IN ('running','queued','paused')");
                     $busy->execute([$uid,$key]);
                     if ($busy->fetchColumn()) $msg='ابتدا انتقال را لغو کن.';
-                    elseif (@unlink($r['path'])) {
+                    elseif (FileLifecycle::remove($r['path'])) {
                         $db->prepare('DELETE FROM receipts WHERE code=? AND uid=?')->execute([$key,$uid]);
                         $msg='فایل حذف شد.';
-                    } else $msg='حذف انجام نشد.';
+                    } else $msg='فایل در حال استفاده است یا امکان حذف وجود ندارد.';
                 } elseif ($op==='remove') $buttons["erase:$key"]='تأیید حذف فایل';
                 else {
                     if (!empty($r['url']) && preg_match('~^https?://~i',$r['url'])) $buttons['url:'.$r['url']]='⬇️ دانلود فایل';
@@ -76,56 +76,62 @@ trait DeliveryPanel {
         $db->exec('PRAGMA busy_timeout=2000');
         if (!$db->query("SELECT 1 FROM sqlite_master WHERE name='outbox'")->fetchColumn()) return false;
         $now=time();
-        $db->exec("UPDATE outbox SET state=CASE WHEN kind='ftp' THEN 'queued' ELSE 'unknown' END WHERE state='running'");
+        $db->exec("UPDATE outbox SET state=CASE WHEN kind='email' THEN 'unknown' WHEN tries>=3 THEN 'failed' ELSE 'queued' END,note='پردازش قبلی قطع شد. وضعیت مقصد را بررسی کن.' WHERE state='running'");
         $r=$db->query("SELECT * FROM outbox WHERE state='queued' AND wake<=$now ORDER BY wake,rowid LIMIT 1")->fetch(PDO::FETCH_ASSOC);
         if (!$r) return false;
         $id=$r['code'];$uid=(int)$r['uid'];$k=$r['kind'];$n=(int)$r['target'];
         $where="code='$id' AND uid=$uid";
         if (!$db->exec("UPDATE outbox SET state='running',started=1,tries=tries+1 WHERE $where AND state='queued'")) return false;
-        $panel=new self($token,$uid);$panel->mid=(int)$r['mid'];
+        $panel=new self($token,$uid);$panel->background=true;$panel->mid=(int)$r['mid'];
         $note='';$next='done';$start=microtime(true);$last=0;$base=null;
         try {
             $d=new Destinations($uid);
             $t=$d->active($k)[$n]??null;
             if (!$t || $t['checked']!=$r['checked']) throw new DomainException('مقصد یا مجوز تغییر کرده است.');
-            $q=$db->prepare('SELECT path FROM receipts WHERE uid=? AND code=? AND expires>?');
-            $q->execute([$uid,$r['receipt'],$now]);$path=$q->fetchColumn();
+            $q=$db->prepare('SELECT path FROM receipts WHERE uid=? AND code=?');
+            $q->execute([$uid,$r['receipt']]);$path=$q->fetchColumn();
             if (!$path || !is_file($path) || is_link($path) || filesize($path)!=$r['bytes']) throw new DomainException('فایل حذف، تغییر یا منقضی شده است.');
-            $progress=function($done,$total)use(&$base,&$last,$panel,$db,$where,$id,$start,$uid,$k,$r){
+            $poll=0;
+            $progress=function($done,$total,$force=false)use(&$base,&$last,&$poll,$db,$where,$start,$uid,$k,$r,$n,&$note){
                 $base??=$done;
                 $time=microtime(true);
-                if ($time-$last<1) return true;
+                if (!$force && $time-$poll<0.6) return true;
+                $poll=$time;
                 if ($db->query("SELECT state FROM outbox WHERE $where")->fetchColumn()!=='running') return false;
-                if ($time-$last<4) return true;
+                if (!$force && $time-$last<3) return true;
                 if ($done>$base) $db->exec("UPDATE outbox SET tries=0 WHERE $where");
                 $last=$time;
-                if (!(new Destinations($uid))->allowed[$k]) return false;
+                $active=(new Destinations($uid))->active($k);
+                if (($active[$n]['checked']??null)!=$r['checked']) return false;
                 $rate=max(0,$done-$base)/max(.1,$time-$start);
                 $pc=min(99,(int)(100*$done/max(1,$total)));
                 $bar=str_repeat('▰',intdiv($pc,10)).str_repeat('▱',10-intdiv($pc,10));
                 $note="$bar $pc%\n".round($rate/1024).' KB/s'.($rate>0?' · '.ceil(($total-$done)/$rate).' ثانیه مانده':'');
                 $db->prepare("UPDATE outbox SET note=? WHERE $where")->execute([$note]);
-                try {$panel->say($r['name']."\n".$note,$k==='ftp'?["pause:$id"=>'⏸ توقف',"stop:$id"=>'لغو']:[]);}catch(Throwable){}
                 return true;
             };
             if ($k==='ftp') {
                 $t['password']=$d->encrypt($t['secret'],true);
-                Outbound::upload($t,$path,substr($id,0,10).'-'.$r['name'],$progress,$id,$r['tries']>0 || $r['started']);
-                $note='✅ فایل منتقل شد.';
+                $complete=Outbound::upload($t,$path,substr($id,0,10).'-'.$r['name'],$progress,$id,$r['tries']>0 || $r['started']);
+                if ($complete) $note='✅ فایل منتقل شد.';
+                else $next='queued';
             } else {
                 Outbound::attach($t['address'],$path,$r['name'],$progress);
                 $note='✅ پیوست به سرویس ایمیل هاست تحویل داده شد.';
             }
-            $db->exec("UPDATE verified SET failures=0,sent=".time()." WHERE id=$n");
+
         } catch(Throwable $e) {
+            if ($db->query("SELECT state FROM outbox WHERE $where")->fetchColumn()!=='running') return true;
             $next='failed';
-            $note=isset($d)?$panel->problem($d,$e,$k.' send'):'دسترسی فعال نیست.';
-            if ($k==='ftp' && str_contains($note,'cURL 28 ') && ($r['tries']<2 || !$db->query("SELECT tries FROM outbox WHERE $where")->fetchColumn())) $next='queued';
-            $db->exec("UPDATE verified SET failures=failures+1 WHERE id=$n");
+            if ($k==='ftp' && str_contains($e->getMessage(),'cURL 28 ') && (int)$db->query("SELECT tries FROM outbox WHERE $where")->fetchColumn()<3) {
+                $next='queued';$note.="\nدر انتظار ادامه خودکار";
+            } else $note=isset($d)?$panel->problem($d,$e,$k.' send'):'دسترسی فعال نیست.';
         }
         $update=$db->prepare("UPDATE outbox SET state=?,note=?,started=1,wake=? WHERE $where AND ".($next==='done'?'1':"state='running'"));
-        $update->execute([$next,$note,time()+3]);
+        $update->execute([$next,$note,time()]);
         if ($update->rowCount()) {
+            if ($next==='done') $db->exec("UPDATE verified SET failures=0,sent=".time()." WHERE id=$n");
+            if ($next==='failed') $db->exec("UPDATE verified SET failures=failures+1 WHERE id=$n");
             try {$panel->library($d??new Destinations($uid),"job:$id");}catch(Throwable){}
         }
         return true;

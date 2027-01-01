@@ -18,14 +18,15 @@ final class Outbound {
             $bytes=fread($fp,57*1024);
             if ($bytes===false) throw new RuntimeException();
             $body.=chunk_split(base64_encode($bytes));
-            $progress(ftell($fp),$size);
+            if ($progress(ftell($fp),$size)===false) throw new DomainException('ارسال متوقف شد.');
         }
         if (ftell($fp)!==$size) throw new RuntimeException();
         fclose($fp);
+        if ($progress($size,$size,true)===false) throw new DomainException('اجازه ارسال لغو شد.');
         self::email($to,'Your Telegram file',$body."--$b--\r\n",['MIME-Version'=>'1.0','Content-Type'=>'multipart/mixed; boundary="'.$b.'"']);
     }
 
-    public static function upload(array $p,?string $path=null,string $name='',?callable $progress=null,string $part="",bool $resume=false):void {
+    public static function upload(array $p,?string $path=null,string $name='',?callable $progress=null,string $part="",bool $resume=false):bool {
         $host=$p['address'];
         $port=(int)$p['port'];
         $ip=gethostbyname($host);
@@ -50,7 +51,7 @@ final class Outbound {
             CURLOPT_USE_SSL=>CURLUSESSL_ALL,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
             CURLOPT_USERNAME=>$p['login'],CURLOPT_PASSWORD=>$p['password'],
 
-            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>6,CURLOPT_TIMEOUT=>$probe?12:22,
+            CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>6,CURLOPT_TIMEOUT=>$probe?12:16,
         ];
         $offset=0;
         if ($resume) {
@@ -63,8 +64,11 @@ final class Outbound {
                 if ($offset<0 || $offset>$size || fseek($fp,$offset)!==0) throw new DomainException('اندازه فایل مقصد معتبر نیست.');
             }
         }
+        $length=min(16777216,$size-$offset);
+        $more=$offset+$length<$size;
+        $left=$length;
         $mode=$offset===$size && $offset>0 ? [CURLOPT_NOBODY=>true] :
-            [CURLOPT_UPLOAD=>true,CURLOPT_APPEND=>$offset>0,CURLOPT_INFILE=>$fp,CURLOPT_INFILESIZE=>$size-$offset];
+            [CURLOPT_UPLOAD=>true,CURLOPT_APPEND=>$offset>0,CURLOPT_INFILE=>$fp,CURLOPT_INFILESIZE=>$length,CURLOPT_READFUNCTION=>static function($ch,$stream,$max)use(&$left){if (!$left) return ""; $b=fread($stream,min($left,$max));$left-=strlen($b);return $b;}];
         if (!curl_setopt_array($ch,$base+$mode+[
             CURLOPT_HEADERFUNCTION=>static function($ch,$line)use(&$phase){
                 if (preg_match('/^(226|250|350) /',$line,$m)) {
@@ -74,14 +78,14 @@ final class Outbound {
                 }
                 return strlen($line);
             },
-            CURLOPT_POSTQUOTE=>$probe?["RNFR $temp","RNTO $temp.ok","DELE $temp.ok"]:["RNFR $temp","RNTO $name"],
+            CURLOPT_POSTQUOTE=>$probe?["RNFR $temp","RNTO $temp.ok","DELE $temp.ok"]:[],
         ])) throw new DomainException('تنظیم اتصال FTPS روی هاست انجام نشد.');
         if ($progress) curl_setopt_array($ch,[CURLOPT_NOPROGRESS=>false,CURLOPT_PROGRESSFUNCTION=>static function($ch,$dt,$dn,$total,$now)use($progress,$size,$offset){
             return $progress($offset+(int)$now,$size)===false?1:0;
         }]);
         $ok=curl_exec($ch);
         fclose($fp);
-        if ($ok===false || (int)curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)!==$size-$offset) throw new DomainException('FTPS · cURL '.curl_errno($ch).' · FTP '.curl_getinfo($ch,CURLINFO_RESPONSE_CODE)."\n".match(curl_errno($ch)){
+        if ($ok===false || (int)curl_getinfo($ch,CURLINFO_SIZE_UPLOAD)!==$length) throw new DomainException('FTPS · cURL '.curl_errno($ch).' · FTP '.curl_getinfo($ch,CURLINFO_RESPONSE_CODE)."\n".match(curl_errno($ch)){
             7=>'اتصال به پورت برقرار نشد. پورت و دسترسی خروجی هاست را بررسی کن.',
             21=>$phase>=3?'حذف فایل آزمایشی انجام نشد. مجوز حذف را بررسی کن.':'تغییر نام فایل انجام نشد. مجوز تغییر نام را بررسی کن.',
             9,78=>'پوشه پیدا نشد یا قابل دسترسی نیست.',
@@ -92,5 +96,16 @@ final class Outbound {
             35,60,64=>'گواهی یا پشتیبانی FTPS صریح روی سرور را بررسی کن.',
             default=>'اتصال امن برقرار نشد. آدرس، پورت و دسترسی FTP هاست را بررسی کن.'
         });
+        if ($probe) return true;
+        if ($progress && $progress($offset+$length,$size,true)===false) throw new DomainException('انتقال متوقف شد.');
+        if ($more) return false;
+        $check=curl_init($url);
+        curl_setopt_array($check,$base+[CURLOPT_NOBODY=>true]);
+        if (curl_exec($check)===false || (int)curl_getinfo($check,CURLINFO_CONTENT_LENGTH_DOWNLOAD)!==$size)
+            throw new DomainException('اندازه فایل مقصد تأیید نشد. پشتیبانی SIZE را بررسی کن.');
+        if ($progress && $progress($size,$size,true)===false) throw new DomainException('انتقال متوقف شد.');
+        curl_setopt($check,CURLOPT_POSTQUOTE,["RNFR $temp","RNTO $name"]);
+        if (curl_exec($check)===false) throw new DomainException('تغییر نام فایل نهایی انجام نشد. مجوز پوشه را بررسی کن.');
+        return true;
     }
 }

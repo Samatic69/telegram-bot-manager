@@ -1,6 +1,7 @@
 <?php
 // modules/Telegram/CallbackHandler.php
 declare(strict_types=1);
+require_once dirname(__DIR__,2).'/app/FileLifecycle.php';
 
 require_once __DIR__ . '/../Files/FileDownloader.php';
 require_once __DIR__ . '/../Files/DownloadLink.php';
@@ -770,7 +771,7 @@ final class CallbackHandler
                 $unlinkOk     = false;
 
                 if ($existsBefore) {
-                    $unlinkOk = @unlink($filePath);
+                    $unlinkOk = FileLifecycle::remove($filePath);
                 }
 
                 $this->logger->info('delete_result', [
